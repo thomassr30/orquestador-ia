@@ -2,6 +2,14 @@
 
 ## Sin publicar
 
+### Apagar y encender el harness en un proyecto con un comando
+- **`sdd-harness.js apagar` y `encender`**, desde tu terminal y por proyecto. Antes había que crear `.sdd/harness.json` a mano (`"gate": "nunca"`), y eso solo quitaba el GATE: los sensores seguían corriendo y bloqueando el fin del turno.
+- **Dos niveles.** `apagar` (flujo) quita el GATE, los sensores al editar y al terminar y el tope de sub-agentes, y la IA recibe el aviso de trabajar como asistente normal; siguen git con confirmación, secretos, permisos y puntos de restauración, y no se escribe `sesion.md` en el repo. `apagar --todo` apaga el harness por completo en ese proyecto y exige `--confirmar` (la vista previa va primero), porque también quita las protecciones de secretos y git.
+- **El interruptor es local**: vive en el estado del harness (`estado/apagado/`), fuera del repositorio, así que no ensucia `git status` ni se commitea por error. La clave nueva `apagado` (`flujo` | `todo`) en `.sdd/harness.json` apaga el proyecto para todo el equipo; si hay interruptor local, manda él. Un interruptor ilegible deja el harness encendido.
+- **Solo el usuario**: `apagar` y `encender` se suman a lo que decide únicamente el usuario. El hook los bloquea si los intenta el agente y ningún permiso nativo (Claude, Codex, OpenCode) los preaprueba. Para que las reglas nativas rijan hay que instalar: `node install.js`.
+- **Se ve**: `estado` y `doctor` muestran `Harness: APAGADO …` (y `doctor --json` trae `proyecto.apagado`). La IA recibe el aviso al iniciar la sesión, o una vez en el siguiente mensaje si ya estaba abierta; al encender recibe el aviso inverso. En el nivel `todo` la sesión abierta no recibe el aviso hasta la siguiente. Los cambios de estado quedan en `sdd-harness registro` (evento `interruptor`).
+- **Corrección de paso**: `loadConfig` devolvía el propio objeto de valores por defecto cuando no había ningún `harness.json`, y lo que ajustaba después quedaba pegado para los demás proyectos del mismo proceso. Ahora trabaja sobre una copia.
+
 ### El fin de turno ya no espera la suma de todos los repos
 - **El síntoma:** al terminar una tarea que tocó varios repos, el cliente se quedaba con el spinner («Determining…» en la extensión de VS Code) durante minutos aunque la respuesta ya estuviera escrita. El turno no se cierra hasta que termina el hook `Stop`, y ese hook corría lint, tipos y tests de cada proyecto **uno tras otro** (hasta `presupuestoSeg`, 600 s; el hook admite 900 s). Con Angular son `ng build` y `ng test` con Chrome headless por repo.
 - **Proyectos en paralelo** (`sensores.paralelo`, 2 por defecto; `1` vuelve al comportamiento anterior). Cada proyecto conserva su carpeta, su configuración y su línea base, y los resultados salen en el orden de los proyectos, no en el de término. El presupuesto de tiempo sigue siendo uno solo y medido en reloj: ningún proyecto pasa de `presupuestoSeg` desde el inicio.

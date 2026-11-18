@@ -24,6 +24,10 @@
 //   node sdd-harness.js linea-base [ruta]  toma la línea base de errores sobre el último commit (sin cambios de código)
 //   node sdd-harness.js perfil [listar] | perfil aplicar <nombre> [--ruta …] [--confirmar] [--forzar]
 //                                          configuración de IA de un repo concreto (perfiles/<nombre>): vista previa y, con --confirmar, la aplica
+//   node sdd-harness.js apagar [ruta] [--todo [--confirmar]]   (tú, desde tu terminal) apaga el harness en este proyecto:
+//                                          sin --todo apaga el flujo (GATE, sensores, tope de sub-agentes; siguen git, secretos y permisos);
+//                                          --todo lo apaga por completo y pide --confirmar (muestra antes la vista previa)
+//   node sdd-harness.js encender [ruta]  (tú, desde tu terminal) vuelve a encenderlo
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -56,6 +60,10 @@ const spaceLine = () => {
   } catch { return ''; }
 };
 const GATE = { inicial: 'sin cambio en curso', requerido: 'pedido de cambio: plan sin presentar (ediciones bloqueadas)', pendiente: 'plan presentado: esperando tu aprobación (ediciones bloqueadas)', aprobado: 'plan aprobado: puede implementar', libre: 'pedido directo (sin plan)' };
+
+const BIN = `node "${fwd(path.join(SDD_HOME, 'bin', 'sdd-harness.js'))}"`;
+/** Línea del interruptor (apagar/encender) para estado y doctor; vacía si el harness está encendido. */
+const lineaApagado = cfg => !cfg.apagado ? '' : `Harness: APAGADO (${cfg.apagado === 'todo' ? 'por completo' : 'flujo: sin GATE ni sensores; siguen git, secretos y permisos'}) · ${cfg.apagadoOrigen === 'local' ? 'interruptor local' : 'clave «apagado» de la configuración'} · para volver: ${BIN} encender`;
 
 function changedFiles() {
   const r = spawnSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' });
@@ -146,6 +154,7 @@ function estado() {
   const sessions = S.listSessions(root);
   console.log(`Proyecto: ${fwd(root)}`);
   const sl = spaceLine(); if (sl) console.log(sl);
+  const apagadoLinea = lineaApagado(loadConfig(root)); if (apagadoLinea) console.log(apagadoLinea);
   if (!sessions.length) { console.log('Sin actividad registrada del harness en este proyecto.'); return; }
   const s = sessions[0];
   if (s.danado) { console.log(`Última sesión: ${s.sesion} — estado DAÑADO (ilegible). El próximo evento lo recupera en modo restrictivo (plan por aprobar, sin confirmaciones vigentes).`); return; }
@@ -367,7 +376,7 @@ function doctor() {
       node: process.version, sddHome: fwd(SDD_HOME), aviso: CAP.AVISO,
       clientes: Object.fromEntries(rows.map(r => [r.id, cliente(r)])),
       harness: { claveAprobaciones: clave, ultimoError },
-      proyecto: { ruta: fwd(root), modo: cfg.modo || 'normal', problemas: cfg.problemas || [], sesiones: { total: sesiones.length, danadas, recuperadas }, lineaBase: lb.lb ? { commit: lb.lb.commit, en: lb.lb.en } : { motivo: lb.motivo }, skills: { total: sp.total, nombres: sp.skills.map(s => s.nombre), colisiones: spChoques, descTokens: sp.descTokens }, sensores: steps.map(s => ({ nombre: s.nombre, modulo: s.modulo, cmd: s.cmd })) },
+      proyecto: { ruta: fwd(root), modo: cfg.modo || 'normal', apagado: cfg.apagado || false, problemas: cfg.problemas || [], sesiones: { total: sesiones.length, danadas, recuperadas }, lineaBase: lb.lb ? { commit: lb.lb.commit, en: lb.lb.en } : { motivo: lb.motivo }, skills: { total: sp.total, nombres: sp.skills.map(s => s.nombre), colisiones: spChoques, descTokens: sp.descTokens }, sensores: steps.map(s => ({ nombre: s.nombre, modulo: s.modulo, cmd: s.cmd })) },
     }, null, 2));
     return;
   }
@@ -378,6 +387,7 @@ function doctor() {
   console.log(`Último error interno del hook: ${ultimoError ? `${CAP.fecha(ultimoError.en)} · ${ultimoError.cliente} ${ultimoError.evento} · ${ultimoError.mensaje}` : 'ninguno registrado'}`);
   console.log(`\nProyecto: ${fwd(root)}`);
   const sl = spaceLine(); if (sl) console.log(sl);
+  const apagadoDoctor = lineaApagado(cfg); if (apagadoDoctor) console.log(`⚠ ${apagadoDoctor}`);
   console.log(`Modo: ${cfg.modo === 'estricto' ? 'estricto (falla cerrada salvo lecturas; lo no reconocido como seguro pide aprobación)' : 'normal'}`);
   for (const p of cfg.problemas || []) console.log(`✗ Configuración con problemas: ${p}`);
   console.log(`Configuración: GATE ${cfg.gate} · sensores al editar ${cfg.sensores.alEditar ? 'sí' : 'no'} · al terminar: ${cfg.sensores.alTerminar.join(', ') || 'ninguno'} · máx. ${cfg.sensores.maxBloqueos} bloqueos`);
@@ -779,6 +789,54 @@ function perfil() {
   console.log(pl.escritos.length ? `\n✓ Perfil aplicado: ${pl.escritos.length} archivo(s) escritos. Revisa con git diff, commitea y abre una sesión nueva de tu IA para que tome skills, agentes y CLAUDE.md.` : '\nEl proyecto ya estaba al día con el perfil.');
 }
 
+// ---------- apagar / encender: interruptor del harness en este proyecto ----------
+// Solo lo ejecuta el usuario desde su terminal (el hook y las reglas nativas se lo niegan al agente). El interruptor queda
+// en el estado del harness, fuera del repo (ver harness/src/apagado.js).
+function apagar() {
+  const Ap = require(path.join(SRC, 'apagado'));
+  const nivel = flags.has('--todo') ? 'todo' : 'flujo';
+  const ruta = arg ? ` "${fwd(root)}"` : '';
+  const actual = loadConfig(root);
+  console.log(`Proyecto: ${fwd(root)}`);
+  if (actual.apagado === nivel && actual.apagadoOrigen === 'local') { console.log(`El harness ya está apagado en este proyecto (${nivel === 'todo' ? 'por completo' : 'flujo'}). Para volver: ${BIN} encender${ruta}`); return; }
+  if (nivel === 'todo' && !flags.has('--confirmar')) {
+    console.log('\nVista previa: apagar el harness POR COMPLETO en este proyecto.');
+    console.log('  Se apaga todo lo que hace el harness: GATE, sensores, permisos por código, bloqueo de secretos, confirmación de git, puntos de restauración y memoria al iniciar la sesión.');
+    console.log('  Queda lo que pida la propia herramienta de IA con sus permisos nativos.');
+    console.log(`\nPara aplicarlo: ${BIN} apagar${ruta} --todo --confirmar`);
+    console.log(`Si solo quieres trabajar sin plan ni sensores y conservar git, secretos y permisos: ${BIN} apagar${ruta}`);
+    return;
+  }
+  try { Ap.apagar(root, nivel); } catch (e) { console.log(`✗ No se pudo guardar el interruptor (${e.code || e.message})`); process.exitCode = 1; return; }
+  S.log(root, { herramienta: 'terminal', evento: 'interruptor', decision: `apagado (${nivel})`, detalle: 'sdd-harness apagar' });
+  if (nivel === 'todo') {
+    console.log('\n✓ Harness APAGADO por completo: no decide nada en este proyecto.');
+    console.log('  Rige desde ya. La IA recibe el aviso al iniciar su próxima sesión; en la abierta, escribe «sin sdd» si hace falta.');
+  } else {
+    console.log('\n✓ Harness APAGADO (flujo): sin GATE, sin sensores y sin tope de sub-agentes; la IA trabaja como asistente normal.');
+    console.log('  Siguen activos: confirmación de commit y de git, bloqueo de secretos, permisos y puntos de restauración.');
+    console.log('  Rige desde ya; la IA recibe el aviso en su próximo mensaje.');
+  }
+  if (actual.apagado && actual.apagadoOrigen === 'configuración') console.log(`  Nota: la configuración ya lo apagaba (${actual.apagado}); el interruptor local manda sobre ella.`);
+  console.log(`  Para volver: ${BIN} encender${ruta}`);
+}
+
+function encender() {
+  const Ap = require(path.join(SRC, 'apagado'));
+  const ruta = arg ? ` "${fwd(root)}"` : '';
+  console.log(`Proyecto: ${fwd(root)}`);
+  let habia;
+  try { habia = Ap.encender(root); } catch (e) { console.log(`✗ No se pudo quitar el interruptor (${e.code || e.message})`); process.exitCode = 1; return; }
+  if (habia) S.log(root, { herramienta: 'terminal', evento: 'interruptor', decision: 'encendido', detalle: 'sdd-harness encender' });
+  const cfg = loadConfig(root);
+  if (cfg.apagado) {
+    console.log(`${habia ? 'Quité el interruptor local, pero el' : 'El'} proyecto sigue apagado (${cfg.apagado}) por la clave «apagado» de la configuración (.sdd/harness.json o la global). Quítala ahí para encenderlo.`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(habia ? '✓ Harness ENCENDIDO: vuelven el GATE, los sensores y las protecciones por código. La IA recibe el aviso en su próximo mensaje.' : 'El harness ya estaba encendido en este proyecto.');
+}
+
 function consumo() {
   const { sessionUsage } = require(path.join(SRC, 'usage'));
   const last = S.listSessions(root).find(x => x.consumo);
@@ -893,6 +951,6 @@ function pedirOculto(mensaje) {
   });
 }
 
-const cmds = { estado, doctor, sensores, registro, eventos, aprobar, consumo, reglas, puntos, deshacer, workspace, worktree, perfil, excepcion, 'excepción': excepcion, 'linea-base': lineaBase, trabajo, credencial, credenciales: credencial, hooks: () => { const rows = clientes(); imprimirClientes(rows); if (rows.some(r => r.falla)) process.exitCode = 1; } };
-if (!cmds[cmd]) { console.error('Comandos: estado | doctor | hooks | sensores | linea-base | trabajo | credencial | registro | eventos | consumo | reglas | workspace | perfil | puntos | deshacer | aprobar | excepcion'); process.exit(1); }
+const cmds = { estado, doctor, sensores, registro, eventos, aprobar, consumo, reglas, puntos, deshacer, workspace, worktree, perfil, apagar, encender, excepcion, 'excepción': excepcion, 'linea-base': lineaBase, trabajo, credencial, credenciales: credencial, hooks: () => { const rows = clientes(); imprimirClientes(rows); if (rows.some(r => r.falla)) process.exitCode = 1; } };
+if (!cmds[cmd]) { console.error('Comandos: estado | doctor | hooks | sensores | linea-base | trabajo | credencial | registro | eventos | consumo | reglas | workspace | perfil | puntos | deshacer | aprobar | excepcion | apagar | encender'); process.exit(1); }
 Promise.resolve(cmds[cmd]()).catch(e => { console.error(e.message); process.exit(1); });

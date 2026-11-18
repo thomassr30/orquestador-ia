@@ -44,6 +44,15 @@ const DOCTOR = harnessCmd('doctor');
 const logEv = (ev, entry) => S.log(ev.root, { herramienta: ev.host, sesion: ev.sessionId, ...entry });
 const actionOf = ident => ({ tipo: ident.tipo, etiqueta: ident.etiqueta, huella: ident.huella.slice(0, 16) });
 
+/** Aviso a la IA de que el usuario apagó el harness en este proyecto (ver apagado.js). Sin etiqueta: quien lo usa la agrega. */
+function avisoApagado(cfg) {
+  const local = cfg.apagadoOrigen === 'local';
+  const origen = local ? 'con «sdd-harness.js apagar»' : 'con la clave «apagado» de .sdd/harness.json';
+  const volver = local ? 'Para volver a encenderlo, el usuario ejecuta «sdd-harness.js encender» (tú no puedes).' : 'Para volver a encenderlo, el usuario quita esa clave de .sdd/harness.json (tú no puedes).';
+  if (cfg.apagado === 'todo') return `El usuario APAGÓ el harness por completo en este proyecto (${origen}): no hay GATE, sensores ni protección de secretos o git por código. Trabaja como un asistente normal, sin flujos [SDD], sin sub-agentes y sin plan. ${volver}`;
+  return `El usuario APAGÓ el flujo del harness en este proyecto (${origen}): responde y edita directo, como un asistente normal. No anuncies flujos [SDD], no lances sub-agentes, no presentes plan ni preguntes «¿Apruebo la implementación?». Siguen vigentes: commit y resto de git con confirmación, secretos protegidos y permisos. ${volver}`;
+}
+
 /**
  * Decisión para algo crítico: aprobación nativa de la herramienta (Claude, Copilot) o confirmación en el chat ligada a
  * la acción exacta. La aprobación se busca y se consume dentro del candado del estado (un solo uso, aunque haya
@@ -135,12 +144,14 @@ function onSession(ev) {
   const snap = S.readState(ev.root, ev.sessionId).huellas ? null : snapshot(ev, ws);
   const st = S.updateState(ev.root, ev.sessionId, s => {
     s.herramienta = ev.host; s.compactado = false;
+    s.avisoApagado = !!cfg.apagado; // el aviso de harness apagado ya va en este contexto: onPrompt no lo repite
     if (ev.source !== 'compact' && ev.source !== 'resume') { s.memoriasCargadas = []; s.enCurso = []; }
     if (!s.huellas && snap) s.huellas = snap;
     notes = diagnosticNotes(s, cfg);
   });
   const parts = [contextFor(ev, st, ev.source, ws), ...notes.map(tag)];
-  if (st.gate.estado === 'requerido' || st.gate.estado === 'pendiente') parts.push(tag('Hay un pedido de cambio con el plan sin aprobar: no edites código hasta que el usuario lo apruebe.'));
+  if (cfg.apagado) parts.push(tag(avisoApagado(cfg)));
+  if (st.gate.estado === 'requerido'|| st.gate.estado === 'pendiente') parts.push(tag('Hay un pedido de cambio con el plan sin aprobar: no edites código hasta que el usuario lo apruebe.'));
   if (st.sensores && st.sensores.estado && !verificado(st.sensores.estado)) parts.push(tag(`Verificación pendiente de los cambios de esta sesión: ${ETIQUETA[st.sensores.estado]} — ${st.sensores.motivo || V.pendingControls(st.sensores).join(', ')}. No los des por terminados hasta resolverlo (o hasta que el usuario autorice una excepción).`));
   else if (st.sensores && st.sensores.ok === false) parts.push(tag(`Los últimos sensores quedaron con errores: ${(st.sensores.resumen || []).filter(r => !r.ok).map(r => r.nombre).join(', ')}.`));
   return { context: parts.filter(Boolean).join('\n\n') || null };
@@ -226,6 +237,10 @@ function onPrompt(ev) {
       s.avisoFuentes = true;
       notes.push('Vas a leer una fuente externa (ticket o diseño). Tres cosas, en orden: 1) confirma el acceso con UNA llamada barata antes de la lectura completa; 2) si no responde, vuelve vacía o da error, DÍSELO AL USUARIO DE INMEDIATO con el nombre del servidor, y no reintentes en silencio ni sigas como si hubieras leído; 3) el ticket y el diseño dicen QUÉ se pide, no dónde va: antes del plan lee el código que ya existe y nombra los archivos reales que se tocan, porque «trabajo plan» rechaza un plan en el que ningún archivo existe.');
     }
+    // Sesión abierta antes de apagar el harness: se le avisa a la IA una vez (al encender se rearma el aviso)
+    if (cfg.apagado && !s.avisoApagado) notes.push(avisoApagado(cfg));
+    else if (!cfg.apagado && s.avisoApagado) notes.push('El usuario volvió a encender el harness en este proyecto: vuelven los flujos SDD, y en pedidos de cambio presenta el plan y espera su aprobación.');
+    s.avisoApagado = !!cfg.apagado;
     notes.push(...budget.onPrompt(s));
     if (s.subagentes.libre) notes.push('El usuario aprobó usar más sub-agentes en este pedido.');
     else if (s.gate.estado === 'requerido' && budget.modeNote(cfg)) notes.push(budget.modeNote(cfg));
@@ -596,7 +611,8 @@ async function onStop(ev) {
     result.notice = `Verificación en espera: ${esperando} sub-agente(s) siguen trabajando; lint, tipos y tests corren cuando terminen.`;
     logEv(ev, { evento: 'sensores', decision: 'en espera', detalle: `${esperando} sub-agente(s) en curso` });
   }
-  if (st.sucio && !esperando && !ev.aborted && !asks) {
+  // Harness apagado (nivel flujo): sin verificación ni exigencias del trabajo al terminar; la atribución de commit sí se controla
+  if (st.sucio && !esperando && !ev.aborted && !asks && !cfg.apagado) {
     const v = await verifyChanges(ev, cfg, st);
     const time = budget.timeStatus(st, cfg);
     if (v.notice) result.notice = v.notice;
@@ -612,7 +628,7 @@ async function onStop(ev) {
     }
   }
   st = S.readState(ev.root, ev.sessionId);
-  if (!result.block && !esperando && !ev.aborted && !ev.stopActive && !asks) {
+  if (!result.block && !esperando && !ev.aborted && !ev.stopActive && !asks && !cfg.apagado) {
     let s = null;
     try { s = T.status(ev.root); } catch { s = null; }
     const sig = s && !s.problema && s.trabajo.congelado && !['tecnicamente_completo', 'aceptado', 'cerrado'].includes(s.estado) ? shortHash(JSON.stringify(s.faltan)) : null;
@@ -640,7 +656,7 @@ async function onStop(ev) {
   }
   logEv(ev, { evento: 'fin de turno', decision: result.block ? 'bloqueado' : 'terminado', turno: st.turno, terminacion: { motivo: ev.aborted ? 'interrumpido' : result.block ? 'faltan verificaciones o evidencia' : esperando ? 'sub-agentes en curso' : asks ? 'pregunta al usuario' : st.sucio ? 'cambios sin verificar' : 'sin pendientes de verificación' } });
   // Checkpoint de la sesión en la memoria del proyecto (solo si hubo trabajo y algo cambió)
-  if (st.cambios.length) {
+  if (st.cambios.length && !cfg.apagado) { // apagado: no se escribe sesion.md en el repo
     const sig = shortHash(JSON.stringify([st.gate.estado, st.objetivo, st.cambios, st.sensores && st.sensores.resumen]));
     if (sig !== st.checkpoint || !memory.hasAutoBlock(ev.root)) {
       try { memory.checkpoint(ev.root, st, ev.host); S.updateState(ev.root, ev.sessionId, s => { s.checkpoint = sig; }); } catch { /* sin permisos de escritura */ }
@@ -710,6 +726,14 @@ async function handle(ev) {
   try {
     // Falla inyectada para las pruebas del corpus (solo puede volver más estricta la decisión, nunca más permisiva)
     if (process.env.SDD_HARNESS_FALLA_INTERNA === ev.event) throw new Error('falla inyectada para pruebas');
+    // Harness apagado por completo en este proyecto (sdd-harness apagar --todo): no decide nada, solo avisa al iniciar la sesión
+    const apagado = loadConfig(ev.root);
+    if (apagado.apagado === 'todo') {
+      if (ev.event !== 'session') return null;
+      // Queda anotado que la IA ya sabe que está apagado: si el usuario enciende en mitad de la sesión, onPrompt se lo dice
+      try { S.updateState(ev.root, ev.sessionId, s => { s.avisoApagado = true; }); } catch { /* el aviso igual se entrega */ }
+      return { context: tag(avisoApagado(apagado)) };
+    }
     return (await fn(ev)) || null;
   } catch (e) {
     logEv(ev, { evento: ev.event, decision: 'error', detalle: e.message });

@@ -661,7 +661,7 @@ En Codex, Gemini CLI, Cursor y OpenCode no hay diálogo de aprobación por llama
 - **Claude Code y Copilot** usan su diálogo nativo, que pregunta en cada llamada: ahí la confirmación la gestiona la herramienta.
 - **Git en Codex y OpenCode**: el git que escribe lo confirma la propia herramienta (reglas `prompt` en Codex, permiso `ask` en OpenCode), sin doble pregunta.
 
-Decisiones que solo tomas tú: aprobar el plan (`sdd-harness.js aprobar`), autorizar excepciones (`excepcion`), aceptar o descartar el trabajo (`trabajo aceptar | descartar`) y `sdd-state.js --approve | --accept-exception`. La política le niega esos comandos al agente; ejecútalos desde tu terminal o responde en el chat.
+Decisiones que solo tomas tú: aprobar el plan (`sdd-harness.js aprobar`), autorizar excepciones (`excepcion`), aceptar o descartar el trabajo (`trabajo aceptar | descartar`), apagar y encender el harness en un proyecto (`apagar`, `encender`) y `sdd-state.js --approve | --accept-exception`. La política le niega esos comandos al agente; ejecútalos desde tu terminal o responde en el chat.
 
 ## Modo estricto y fallas internas
 
@@ -747,6 +747,7 @@ Hay una configuración global en `~/.sdd-orquestador/harness.json` y otra por pr
 
 | Clave | Valores |
 |---|---|
+| `apagado` | `false` (por defecto) · `flujo` · `todo`. Lo maneja `sdd-harness.js apagar` / `encender` y manda sobre esta clave; ponerla en `.sdd/harness.json` apaga el proyecto para todo el equipo. Ver [Apagar y encender el harness en un proyecto](#apagar-y-encender-el-harness-en-un-proyecto). |
 | `gate` | `auto` (por defecto: exige plan salvo consulta, saludo, aprobación o pedido directo) · `pedido` (solo con un pedido de cambio reconocido por su texto, como hasta 3.0.0) · `siempre` (toda edición, también tras una consulta) · `nunca` (sin GATE por código) |
 | `modo` | `normal` (por defecto) · `estricto`. Ver [Modo estricto y fallas internas](#modo-estricto-y-fallas-internas). |
 | `sensores.alEditar` | Chequeo instantáneo de cada archivo editado (por defecto sí). |
@@ -764,6 +765,27 @@ Hay una configuración global en `~/.sdd-orquestador/harness.json` y otra por pr
 | `seguridad` | `contenidoExterno` (confirmar envíos de datos reconocidos tras leer algo externo) · `secretosEnCodigo` (bloquear claves con formato conocido en el código, por ediciones o comandos que escriben). Ambos activos por defecto. |
 
 Si un `harness.json` (global o del proyecto) tiene JSON inválido, el harness usa su última versión válida guardada (o los valores por defecto si no hay) y lo avisa al iniciar la sesión y en `doctor`.
+
+### Apagar y encender el harness en un proyecto
+
+Desde tu terminal, en la carpeta que abres con la IA (o con `[ruta]`):
+
+```bash
+node "$HOME/.sdd-orquestador/bin/sdd-harness.js" apagar                    # nivel «flujo»
+node "$HOME/.sdd-orquestador/bin/sdd-harness.js" apagar --todo             # solo muestra la vista previa
+node "$HOME/.sdd-orquestador/bin/sdd-harness.js" apagar --todo --confirmar
+node "$HOME/.sdd-orquestador/bin/sdd-harness.js" encender
+```
+
+| Nivel | Se apaga | Sigue activo |
+|---|---|---|
+| `apagar` (flujo) | El GATE, los sensores al editar y al terminar, el tope de sub-agentes y los flujos [SDD] (la IA trabaja como asistente normal). Tampoco se escribe `sesion.md` en el repo. | Confirmación de commit y de git, bloqueo de secretos, permisos y puntos de restauración |
+| `apagar --todo` | Todo: el harness no decide nada en ese proyecto | Solo un aviso al iniciar la sesión. Pide `--confirmar` porque también quita las protecciones de secretos y git |
+
+- **El interruptor es tuyo y local.** Queda en el estado del harness (`~/.sdd-orquestador/estado/apagado/`), fuera del repositorio: no aparece en `git status` ni se commitea. Para apagarlo a todo el equipo, pon `"apagado": "flujo"` (o `"todo"`) en `.sdd/harness.json`; si hay interruptor local, manda él. `encender` quita el local; si el proyecto sigue apagado por la clave, te lo dice.
+- **Solo el usuario.** El hook bloquea `apagar` y `encender` si los intenta el agente, ningún permiso nativo los preaprueba, y el estado del harness es una ruta que el agente no puede escribir.
+- **Se ve en `estado` y en `doctor`** (línea `Harness: APAGADO …`) y en el aviso que recibe la IA: al iniciar la sesión, o en su próximo mensaje si ya estaba abierta. En el nivel `todo` la sesión abierta no recibe el aviso hasta la siguiente; en esa, escribe `sin sdd` si hace falta.
+- **`"gate": "nunca"` sigue sirviendo** si solo quieres quitar el GATE y dejar los sensores. `apagar` ajusta además los sensores y el presupuesto, y manda sobre lo que diga `.sdd/harness.json` en esas claves mientras esté apagado.
 
 **Reglas propias y arquitectura.** Cuando corriges un error que no debe repetirse, o quieres que se respete la arquitectura, conviértelo en regla. El harness la revisa al escribir y el `mensaje` le dice a la IA cómo hacerlo bien:
 
@@ -1004,7 +1026,7 @@ En el chat basta con `/sdd-status`.
 | La IA no busca en todos los proyectos de la carpeta o del workspace | `sdd-harness.js workspace` muestra qué detectó. En un workspace multi-raíz, ejecuta `workspace --aplicar` y reinicia la herramienta. Si los repos están en carpetas sin relación, decláralos en `.sdd/workspace.json` (skill `multi-repo`). |
 | La IA rompió algo y quieres volver atrás | `sdd-harness.js deshacer` (vista previa) y luego `deshacer --confirmar`. En proyectos muy grandes, la primera vez ejecuta `sdd-harness.js puntos --iniciar`. |
 | Una confirmación por "contenido externo" no corresponde | Revisa que el comando sea el que pediste y apruébalo. Para desactivar la defensa: `"seguridad": { "contenidoExterno": false }`. |
-| Quieres trabajar sin el orquestador | En el chat: `sin sdd` (hasta `con sdd`). En un proyecto: `"gate": "nunca"` en `.sdd/harness.json`. En todo el equipo: `node install.js --no-hooks` (conserva agentes y skills, pero quita también las protecciones de git y secretos). |
+| Quieres trabajar sin el orquestador | En el chat: `sin sdd` (hasta `con sdd`). En un proyecto, desde tu terminal: `sdd-harness.js apagar` (sin GATE ni sensores; siguen git, secretos y permisos) y `sdd-harness.js encender` para volver; `apagar --todo --confirmar` lo apaga por completo. Solo el GATE: `"gate": "nunca"` en `.sdd/harness.json`. En todo el equipo: `node install.js --no-hooks` (conserva agentes y skills, pero quita también las protecciones de git y secretos). |
 
 ## Preguntas frecuentes
 

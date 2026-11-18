@@ -5,9 +5,11 @@ const fs = require('fs');
 const path = require('path');
 const { GLOBAL_CONFIG, STATE_DIR } = require('./paths');
 const { shortHash } = require('./util');
+const Apagado = require('./apagado');
 
 const DEFAULTS = {
-  gate: 'auto',                    // auto: todo exige plan salvo consulta, saludo o aprobación · pedido: solo pedidos reconocidos (anterior) · siempre · nunca
+  apagado: false,                  // false · flujo (sin GATE, sensores ni tope de sub-agentes; siguen git, secretos y permisos) · todo (el harness no decide nada). Ver sdd-harness apagar
+  gate: 'auto',                   // auto: todo exige plan salvo consulta, saludo o aprobación · pedido: solo pedidos reconocidos (anterior) · siempre · nunca
   modo: 'normal',                  // normal · estricto: falla cerrada salvo lecturas, herramientas desconocidas y "ask" no críticos piden aprobación
   sensores: {
     alEditar: true,                // chequeos rápidos por archivo (JSON, YAML, conflictos de merge, gofmt)
@@ -80,7 +82,9 @@ function loadConfig(root, projectDir) {
   if (projectDir && root && !same(projectDir, root)) files.push(path.join(projectDir, '.sdd', 'harness.json'));
   const read = files.filter(Boolean).map(readConfigFile);
   const layers = read.map(r => r.data);
-  const cfg = layers.reduce((acc, l) => merge(acc, l), DEFAULTS);
+  // Copia de los valores por defecto: sin archivos de configuración `merge` devuelve el mismo objeto, y lo que se ajusta
+  // abajo (apagado, gate, problemas…) contaminaría la configuración de los demás proyectos del mismo proceso.
+  const cfg = layers.reduce((acc, l) => merge(acc, l), structuredClone(DEFAULTS));
   cfg.problemas = read.map(r => r.problema).filter(Boolean);
   if (!['normal', 'estricto'].includes(cfg.modo)) cfg.modo = 'normal';
   if (!Array.isArray(cfg.sensores.obligatorios)) cfg.sensores.obligatorios = [];
@@ -89,7 +93,22 @@ function loadConfig(root, projectDir) {
   cfg.reglas = layers.flatMap(l => (l && l.reglas) || []);
   if (!['auto', 'pedido', 'siempre', 'nunca'].includes(cfg.gate)) cfg.gate = 'auto';
   if (!Array.isArray(cfg.sensores.alTerminar)) cfg.sensores.alTerminar = [];
+  // Interruptor: el local (sdd-harness apagar) manda sobre la clave `apagado` de la configuración
+  const local = Apagado.leer(root);
+  cfg.apagado = local ? local.nivel : Apagado.normalizar(cfg.apagado);
+  cfg.apagadoOrigen = local ? 'local' : cfg.apagado ? 'configuración' : null;
+  if (cfg.apagado === 'flujo') aplicarFlujo(cfg);
   return cfg;
+}
+
+/**
+ * Nivel «flujo»: la IA trabaja como un asistente normal. Sin GATE, sin sensores (ni al editar ni al terminar) y sin tope
+ * de sub-agentes. No toca `permisos`, `seguridad` ni `deshacer`: git con confirmación, secretos y puntos de restauración siguen.
+ */
+function aplicarFlujo(cfg) {
+  cfg.gate = 'nunca';
+  cfg.sensores = { ...cfg.sensores, alEditar: false, alTerminar: [], obligatorios: [] };
+  cfg.presupuesto = { ...cfg.presupuesto, modo: 'libre' };
 }
 
 /**

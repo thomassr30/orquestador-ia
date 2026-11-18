@@ -127,7 +127,7 @@ const ownScript = tokens => (tokens[0] || '').toLowerCase() === 'node' && OWN_SC
 const approvesGate = tokens => {
   const script = String(tokens[1] || '');
   const sub = String(tokens[2] || '').toLowerCase();
-  if (/sdd-harness\.js$/i.test(script)) return /^(aprobar|directo|liberar|excepcion|excepción)$/.test(sub) || (sub === 'trabajo' && /^(aceptar|descartar)$/i.test(String(tokens[3] || '')));
+  if (/sdd-harness\.js$/i.test(script)) return /^(aprobar|directo|liberar|excepcion|excepción|apagar|encender)$/.test(sub) || (sub === 'trabajo' && /^(aceptar|descartar)$/i.test(String(tokens[3] || '')));
   return /sdd-state\.js$/i.test(script) && tokens.some(t => /^--(approve|accept-exception)$/i.test(String(t)));
 };
 
@@ -176,7 +176,7 @@ function classifySegment(seg, extra) {
     if (sub === 'cerrar' && confirma) return { decision: 'ask', critical: true, reason: `quita la carpeta de trabajo${arg ? ` de «${arg}»` : ''} (decisión del usuario; la rama se conserva). ${ANUNCIA}` };
     if (confirma) return { decision: 'ask', critical: true, reason: `operación de worktree que modifica el proyecto (decisión del usuario). ${ANUNCIA}` };
   }
-  if (approvesGate(n.tokens)) return { decision: 'deny', reason: 'solo el usuario aprueba el plan, autoriza excepciones o acepta el trabajo (en el chat o desde su terminal); el agente no puede hacerlo' };
+  if (approvesGate(n.tokens)) return { decision: 'deny', reason: 'solo el usuario aprueba el plan, autoriza excepciones, acepta el trabajo o apaga y enciende el harness (en el chat o desde su terminal); el agente no puede hacerlo' };
   const isGit = norm.startsWith('git ');
   const gitSub = isGit ? norm.slice(4) : '';
   if (isGit && matchesAny(gitSub, R.GIT_COMMIT)) {

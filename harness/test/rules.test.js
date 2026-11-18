@@ -44,4 +44,15 @@ test('el pedido en curso queda en la memoria para retomar tras /clear', () => {
   const ses = fs.readFileSync(path.join(dir, '.sdd/memoria/sesion.md'), 'utf8');
   assert.match(ses, /Pedido en curso: agrega la base de íconos lucide y los tooltips del panel/);
 });
+test('apagar y encender el harness son del usuario: ningún permiso nativo los preaprueba, y los de Claude, Codex y OpenCode preguntan', () => {
+  const R = require('../src/rules');
+  const HC = require('../src/hooks-config');
+  const perms = HC.ownScriptPerms('C:/Users/Alguien/.sdd-orquestador');
+  for (const s of ['apagar', 'encender']) {
+    assert.ok(R.HARNESS_USER_ONLY.includes(s), s);
+    assert.ok(perms.claude.ask.some(a => a.includes(`sdd-harness.js" ${s}:`)), `Claude pregunta por ${s}`);
+    assert.ok(perms.codex.prompt.some(p => p[p.length - 1] === s), `Codex pregunta por ${s}`);
+    assert.ok(perms.opencode.some(([regla, accion]) => accion === 'ask' && regla.includes(`sdd-harness.js" ${s}`)), `OpenCode pregunta por ${s}`);
+  }
+});
 // Las pruebas del evaluador (bin/sdd-eval.js) están en eval.test.js.

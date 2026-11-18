@@ -1,5 +1,5 @@
 ﻿# Memoria — orquestador-ia
-_Actualizada: 2026-11-03_
+_Actualizada: 2026-11-18_
 
 ## Qué es
 Harness local de hooks y guías SDD para varios asistentes de programación (Claude Code, Codex, Gemini CLI, Cursor, Copilot, OpenCode). Versión 3.1.0.
@@ -15,6 +15,7 @@ JavaScript CommonJS en Node.js ≥18, sin dependencias; comandos y pruebas en pa
 - `trabajo.js`: requisitos, tareas, evidencias; plan congelado al aprobar el GATE.
 - `budget.js` (sub-agentes, minutos, tokens medidos), `capacidades.js` + `observado.js` (matriz por cliente, niveles de doctor), `adapters/` (contrato por cliente).
 - `workspace.js` (detección del espacio de trabajo, mapa de proyectos, caché de 20 min; límites en config `espacio`: `profundidad`, `maxCarpetas`).
+- `apagado.js`: interruptor por proyecto (`sdd-harness.js apagar [--todo --confirmar]` / `encender`, solo del usuario). Niveles `flujo` (config.js `aplicarFlujo`: gate nunca, sin sensores ni tope de sub-agentes; siguen git, secretos, permisos, deshacer) y `todo` (`core.handle` no decide nada salvo el aviso de sesión). Interruptor local en `estado/apagado/<hash>.json` (fuera del repo, manda sobre la clave `apagado` de harness.json); `cfg.apagado` y `cfg.apagadoOrigen` los pone `loadConfig`.
 - `skills-proyecto.js`: descubre las skills del proyecto (`.claude/skills`, `.agents/skills`), marca las que chocan con una global y arma el bloque de contexto (solo nombre y ruta); lo usan `memory.js`, `workspace.js` y doctor.
 - `perfiles.js` + `perfiles/<nombre>/` (perfil.json, harness.json, proyecto/): configuración de IA de un repo concreto aplicada con `sdd-harness.js perfil aplicar <n> [--confirmar]`; nunca borra, semillas solo si faltan, mezcla .sdd/harness.json, se niega con cambios sin commitear. Perfil incluido: `sag-laboratorio-frontend`.
 - `bin/sdd-harness.js` (estado, doctor, trabajo, eventos, excepcion, linea-base, perfil…), `bin/sdd-eval.js` (evals con modelos, solo con --confirmar), `bin/sdd-hook.js` (entrada de hooks).
@@ -24,6 +25,8 @@ JavaScript CommonJS en Node.js ≥18, sin dependencias; comandos y pruebas en pa
 `npm test` (unitarias + contrato de adaptadores + corpus `evals/corpus`, sin modelos); `node bin/sdd-harness.js doctor|trabajo|eventos`; `node bin/sdd-eval.js <tareas> --validar`.
 
 ## Trampas conocidas
+- `loadConfig` parte de `structuredClone(DEFAULTS)`: sin ningún harness.json, `merge` devolvía el MISMO objeto y lo que se ajustaba después (apagado, gate, problemas) quedaba pegado para los demás proyectos del proceso. Cualquier ajuste nuevo sobre `cfg` es seguro; no vuelvas a mutar DEFAULTS.
+- Un `.json` cuenta como código (`CODE_EXT`): una tarea de `trabajo` que declare `config/harness.json` y un control `tests` no se puede verificar con solo documentación; declarar los .md aparte.
 - El harness que protege las sesiones es la copia instalada en ~/.sdd-orquestador: los cambios del repo no rigen hasta instalar/actualizar.
 - Los tests no deben escribir credenciales literales (el propio harness lo bloquea): armarlas en tiempo de ejecución.
 - `claude` real está en C:\nodejs junto a node.exe: los tests de sdd-eval usan SDD_EVAL_CLAUDE_BIN y un PATH sin esa carpeta.
