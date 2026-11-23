@@ -314,14 +314,17 @@ async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [
     // Tarea sin código (documentación, textos de skills): no hay sensores que correr. Sin esto combinar([]) daba
     // «no verificado» para siempre, aunque el usuario hubiera aceptado. Se comprueba que existan los archivos
     // declarados y que los criterios manuales estén aceptados por el usuario.
-    if (!code.length) {
+    // También con código cuyos sensores no produjeron nada (un .json cuenta como código y ningún control lo revisa):
+    // sin esto la tarea quedaba con cero controles y «no verificado» para siempre, aunque el usuario aceptara.
+    if (!code.length || !run.results.length) {
       const faltan = archivos.filter(f => !fs.existsSync(path.resolve(root, f)));
       const estado = faltan.length ? 'fallido' : 'aprobado';
       controles.push({ nombre: 'archivos', estado, obligatorio: true, motivo: faltan.length ? `no existen: ${faltan.join(', ')}` : '', firma: faltan.length ? shortHash(faltan.sort().join('|')) : undefined });
       evs.push({ tipo: 'archivos', estado, motivo: faltan.length ? `no existen: ${faltan.join(', ')}` : `${archivos.length} archivo(s) presentes` });
-      for (const c of crits.filter(k => k.manual)) {
-        controles.push({ nombre: `aceptación ${c.id}`, estado: t0.aceptado ? 'aprobado' : 'no_verificado', obligatorio: true, motivo: t0.aceptado ? 'aceptado por el usuario' : 'requiere la aceptación del usuario' });
-      }
+    }
+    // Los criterios manuales de la tarea se revisan siempre, tenga o no código.
+    for (const c of crits.filter(k => k.manual)) {
+      controles.push({ nombre: `aceptación ${c.id}`, estado: t0.aceptado ? 'aprobado' : 'no_verificado', obligatorio: true, motivo: t0.aceptado ? 'aceptado por el usuario' : 'requiere la aceptación del usuario' });
     }
     for (const c of crits.filter(k => k.comando)) {
       const r = await runShell(c.comando, { cwd: root, timeoutMs: (cfg.sensores.timeoutSeg || 240) * 1000 });
@@ -375,15 +378,40 @@ function recordRun(root, { sesion, sensores, archivos, cfg }) {
   return notes;
 }
 
-/** Aceptación funcional (solo el usuario, desde su terminal: el agente no puede ejecutarla). */
-function accept(root, { motivo = '' } = {}) {
+/**
+ * Aceptación funcional (solo el usuario: desde su terminal, o con su mensaje en el chat que lee el hook; el agente
+ * no puede ejecutarla). via: 'terminal' | 'chat'.
+ */
+function accept(root, { motivo = '', via = 'terminal' } = {}) {
   return update(root, t => {
     requireFrozen(t);
-    t.aceptado = { en: now(), motivo: redact(String(motivo)).slice(0, 300) };
+    t.aceptado = { en: now(), via, motivo: redact(String(motivo)).slice(0, 300) };
     t.estado = 'aceptado';
-    t.historial = [...(t.historial || []), { en: now(), evento: 'aceptado', detalle: 'aceptación funcional del usuario' }].slice(-100);
+    t.historial = [...(t.historial || []), { en: now(), evento: 'aceptado', detalle: `aceptación funcional del usuario (${via})` }].slice(-100);
     return { trabajo: t };
   });
+}
+
+/**
+ * ¿Se puede aceptar con un mensaje en el chat? Solo cuando lo único que falta es la aceptación: plan congelado,
+ * sin plan nuevo propuesto ni preguntas abiertas, todos los criterios automáticos con evidencia vigente y al
+ * menos un criterio manual pendiente. Desde la terminal la aceptación no exige esto (decide el usuario a sabiendas).
+ * @returns {{ok: boolean, motivo?: string, criterios?: string[]}}
+ */
+function acceptableInChat(root) {
+  const s = status(root);
+  if (!s) return { ok: false, motivo: 'no hay un trabajo registrado' };
+  if (s.problema) return { ok: false, motivo: `el estado del trabajo no se pudo leer (${s.problema})` };
+  if (!s.trabajo.congelado) return { ok: false, motivo: 'el plan aún no está aprobado' };
+  if (['aceptado', 'cerrado'].includes(s.estado)) return { ok: false, motivo: 'el trabajo ya está aceptado' };
+  if (s.trabajo.propuesta) return { ok: false, motivo: 'hay un plan nuevo propuesto que espera aprobación: primero se aprueba o se descarta' };
+  if (s.abiertas.length) return { ok: false, motivo: `hay preguntas abiertas (${s.abiertas.map(q => q.id).join(', ')})` };
+  const crits = s.requisitos.flatMap(r => r.criterios.map(c => ({ ...c, req: r.id })));
+  const auto = crits.filter(c => !c.manual && !c.ok);
+  if (auto.length) return { ok: false, motivo: `faltan criterios automáticos con evidencia: ${auto.map(c => `${c.req}/${c.id} (${c.motivo})`).join('; ')}` };
+  const manuales = crits.filter(c => c.manual && !c.ok);
+  if (!manuales.length) return { ok: false, motivo: 'no hay criterios manuales que aceptar' };
+  return { ok: true, criterios: manuales.map(c => c.id) };
 }
 
 /** Cierra (aceptado) o descarta (solo el usuario) el trabajo actual. */
@@ -463,4 +491,4 @@ function addDecision(root, texto, motivo) {  if (!String(texto || '').trim() || 
   return update(root, t => { if (!t) throw new Error('no hay un trabajo registrado'); t.decisiones = [...(t.decisiones || []), { en: now(), texto: redact(String(texto)).slice(0, 300), motivo: redact(String(motivo)).slice(0, 300) }].slice(-50); return { trabajo: t }; });
 }
 
-module.exports = { load, status, summary, normalizePlan, setPlan, freeze, startTask, blockTask, verifyTask, recordRun, accept, close, addDecision, addQuestion, answerQuestion, dropQuestion, openQuestions, planHash, ETAREA, ETRABAJO, EPREGUNTA };
+module.exports = { load, status, summary, normalizePlan, setPlan, freeze, startTask, blockTask, verifyTask, recordRun, accept, acceptableInChat, close, addDecision, addQuestion, answerQuestion, dropQuestion, openQuestions, planHash, ETAREA, ETRABAJO, EPREGUNTA };

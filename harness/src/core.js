@@ -207,6 +207,11 @@ function onPrompt(ev) {
   const snap = S.readState(ev.root, ev.sessionId).huellas ? null : snapshot(ev, ws);
   let approvedNow = false;
   let granted = [];
+  // Aceptación funcional en el chat: la decide este hook con el texto del usuario (el agente no puede escribirlo),
+  // y solo si lo único que falta son criterios manuales. Nunca abre el GATE: «acepto» no es un pedido de cambio.
+  const aceptaEnChat = gate.isAcceptance(said) && (cfg.trabajo || {}).aceptarEnChat !== false && !cfg.apagado;
+  let aceptable = null;
+  if (aceptaEnChat) { try { aceptable = T.acceptableInChat(ev.root); } catch (e) { aceptable = { ok: false, motivo: e.message }; } }
   st = S.updateState(ev.root, ev.sessionId, s => {
     const before = s.gate.estado;
     notes.push(...diagnosticNotes(s, cfg));
@@ -218,7 +223,7 @@ function onPrompt(ev) {
       s.memoriasCargadas = [...(s.memoriasCargadas || []), ...mems.map(p => p.ruta)].slice(-12);
     }
     const prevIds = new Set(s.aprobaciones.aprobadas.map(a => a.id));
-    notes.push(...gate.onPrompt(s, ev.prompt, cfg));
+    notes.push(...gate.onPrompt(s, ev.prompt, cfg, { aceptacion: aceptaEnChat }));
     granted = s.aprobaciones.aprobadas.filter(a => !prevIds.has(a.id));
     if (backup && gate.approveFromTranscript(s, cfg)) notes.push('Plan aprobado por el usuario: puedes implementar. Los sensores revisarán el código al terminar.');
     // Excepciones de controles que el usuario autorizó en el chat: se aplican a la verificación de esa misma huella
@@ -252,6 +257,19 @@ function onPrompt(ev) {
     estado = s.gate.estado;
   });
   if (approvedNow && approvedNow()) freezeWork(ev, 'chat');
+  if (aceptaEnChat && aceptable) {
+    let r = aceptable;
+    if (r.ok) {
+      try { T.accept(ev.root, { motivo: `aceptado en el chat: «${said.trim().slice(0, 120)}»`, via: 'chat' }); } catch (e) { r = { ok: false, motivo: e.message }; }
+    }
+    if (r.ok) {
+      logEv(ev, { evento: 'trabajo', decision: 'aceptado', turno: st.turno, detalle: `en el chat (${r.criterios.join(', ')})` });
+      notes.push(`El usuario aceptó el trabajo en el chat (criterios manuales: ${r.criterios.join(', ')}). Vuelve a verificar con «trabajo verificar <tarea>» las tareas que esperaban esa aceptación y confírmale cómo quedó.`);
+    } else {
+      logEv(ev, { evento: 'trabajo', decision: 'aceptación no registrada', turno: st.turno, detalle: String(r.motivo).slice(0, 160) });
+      notes.push(`El usuario escribió una aceptación, pero el harness NO la registró: ${r.motivo}. Explícaselo en una o dos líneas y dile qué falta; cuando solo falten criterios manuales, su «acepto» en el chat los acepta (o puede usar «trabajo aceptar» en su terminal).`);
+    }
+  }
   // Registro de cómo se entendió cada mensaje (tipo y estado del GATE, nunca el texto)
   logEv(ev, { evento: 'mensaje', decision: estado, turno: st.turno, detalle: gate.classify(said) });
   for (const a of granted) logEv(ev, { evento: 'aprobación', decision: 'aprobada por el usuario', turno: st.turno, accion: { tipo: a.tipo, etiqueta: a.etiqueta, huella: String(a.huella).slice(0, 16) }, aprobacion: { id: a.id, vence: a.vence } });

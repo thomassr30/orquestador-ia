@@ -67,9 +67,10 @@
     "maxMinutosPorPedido": null,
     "maxTokensSesion": null
   },
-  "_trabajo": "Modelo de trabajo verificable (sdd-harness.js trabajo): una tarea que repite el mismo resultado fallido maxIntentosSinProgreso veces seguidas queda bloqueada «sin progreso».",
+  "_trabajo": "Modelo de trabajo verificable (sdd-harness.js trabajo): una tarea que repite el mismo resultado fallido maxIntentosSinProgreso veces seguidas queda bloqueada «sin progreso». aceptarEnChat: un «acepto» del usuario en el chat acepta el trabajo cuando solo faltan criterios manuales (false = solo desde la terminal con «trabajo aceptar»).",
   "trabajo": {
-    "maxIntentosSinProgreso": 3
+    "maxIntentosSinProgreso": 3,
+    "aceptarEnChat": true
   },
   "_salida": "compactar: las salidas largas de tests, lint y build llegan a la IA como errores + resumen (máximo maxCaracteres).",
   "salida": {

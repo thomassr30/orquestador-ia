@@ -26,7 +26,9 @@ const DEFAULTS = {
   // ahorro | normal | libre · tope de sub-agentes por mensaje del usuario · minutos por pedido y tokens por sesión
   // (desactivados: null; los tokens solo se miden donde el cliente los expone, hoy Claude Code)
   presupuesto: { modo: 'ahorro', maxSubagentes: 3, maxMinutosPorPedido: null, maxTokensSesion: null },
-  trabajo: { maxIntentosSinProgreso: 3 }, // intentos seguidos con el mismo resultado que dejan una tarea bloqueada
+  // maxIntentosSinProgreso: intentos seguidos con el mismo resultado que dejan una tarea bloqueada.
+  // aceptarEnChat: un «acepto» del usuario en el chat acepta el trabajo cuando solo faltan criterios manuales.
+  trabajo: { maxIntentosSinProgreso: 3, aceptarEnChat: true },
   reglas: [], // reglas propias: [{ nombre, archivos, prohibido (regex) | noImportar | nombreArchivo | maxLineas, mensaje, excepto }]
   deshacer: { activo: true, maxPuntos: 30, excluir: [] }, // puntos de restauración antes de cada turno que modifica archivos
   seguridad: { contenidoExterno: true, secretosEnCodigo: true }, // envío de datos tras leer contenido externo · secretos en ediciones

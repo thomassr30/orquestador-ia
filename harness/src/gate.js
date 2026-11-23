@@ -120,6 +120,20 @@ const isOnlyApproval = text => {
   return !!t && !HOLD.test(t) && !NEGATED.test(t) && ONLY_APPROVAL_RE.test(t);
 };
 
+// ---------- Aceptación funcional en el chat ----------
+// «acepto», «aceptado», «lo acepto», «sí, acepto CA-02 y CA-03», «doy por aceptado el trabajo». El mensaje
+// completo tiene que ser la aceptación: «acepto, pero cambia el color» trae un pedido y no cuenta, y un texto
+// largo (informe de otro agente, contenido pegado) que diga «acepto» en medio tampoco.
+const ACCEPT_WORD = '(?:(?:yo|lo|los|la|las|te lo|se) )?(?:acepto|aceptamos|aceptado|aceptados|aceptada|aceptadas|doy por aceptad[oa]s?|damos por aceptad[oa]s?|queda(?:n)? aceptad[oa]s?|accepted|i accept)';
+const ACCEPT_TAIL = '(?:el |la |los |las |todo |todos |ambos |ambas )*(?:trabajo|criterios?|criterio manual|criterios manuales|cambios?|todo|todos|ambos|ambas|ca-?\\d+|y|e|tambien|entonces|porfa|por favor|gracias)';
+const ACCEPT_RE = new RegExp(`^[\\s¡!"'«(]*(?:(?:si|ok|okay|dale|bueno|listo|perfecto|ya|de acuerdo|conforme)[\\s,.!;:]+)*${ACCEPT_WORD}(?:[\\s,.!;:]+${ACCEPT_TAIL})*[\\s,.!;:)»"']*$`, 'u');
+const ACCEPT_MAX = 120;
+/** El mensaje del usuario es solo una aceptación funcional del trabajo. */
+const isAcceptance = text => {
+  const t = fold(text).trim();
+  return !!t && t.length <= ACCEPT_MAX && !t.includes('\n') && ACCEPT_RE.test(t);
+};
+
 // ---------- Consulta: lo único que NO abre el GATE (además de aprobar, «directo» y saludar) ----------
 // Pide información. No incluye los modales de pedido cortés («¿puedes…?», «¿podrías…?», «¿me haces…?»),
 // que son pedidos de cambio con forma de pregunta.
@@ -177,8 +191,10 @@ function asksUser(lastMessage) {
  * @param {object} state estado de la sesión (se modifica)
  * @param {string} prompt
  * @param {{gate: string}} cfg
+ * @param {{aceptacion?: boolean}} [opts] aceptacion: el mensaje es una aceptación funcional del trabajo (la decide
+ *   core con trabajo.js); no es un pedido de cambio, así que no abre ni aprueba el GATE.
  */
-function onPrompt(state, prompt, cfg) {
+function onPrompt(state, prompt, cfg, opts = {}) {
   const text = userText(prompt);
   state.mensajeUsuario = redact(text.replace(/\s+/g, ' ')).slice(0, 60);
   const notes = [];
@@ -210,6 +226,7 @@ function onPrompt(state, prompt, cfg) {
   }
 
   if (cfg.gate === 'nunca') return notes;
+  if (opts.aceptacion) return notes;
   // Un "sí" a un comando no aprueba el plan, salvo que el agente haya mostrado la pregunta del GATE.
   const approvesPlan = approval && ((g.estado === 'pendiente' && (g.conPlan || !commandsPending)) || (g.estado === 'requerido' && !commandsPending && !state.conMensajes));
   // gate 'pedido' conserva el criterio anterior: solo abre el GATE un pedido reconocido por su texto.
@@ -277,4 +294,4 @@ function editBlockReason(state, cfg) {
 const FIGMA = /figma\.com\/(file|design|proto|board)\//i;
 const mencionaFuente = text => { const t = String(text || ''); return TICKET.test(t) || FIGMA.test(t); };
 
-module.exports = { mencionaFuente, onPrompt, onStop, editBlockReason, approveFromTranscript, classify, isApproval, isPureApproval, isOnlyApproval, isChangeRequest, isConsulta, requiresPlan, switchScope, asksUser, userText, GATE_QUESTION };
+module.exports = { mencionaFuente, onPrompt, onStop, editBlockReason, approveFromTranscript, classify, isAcceptance, isApproval, isPureApproval, isOnlyApproval, isChangeRequest, isConsulta, requiresPlan, switchScope, asksUser, userText, GATE_QUESTION };

@@ -185,3 +185,23 @@ test('mencionaFuente detecta tickets y enlaces de Figma', () => {
   for (const t of ['arregla el login', 'explícame el router', 'sube la versión a 2.1'])
     assert.equal(gate.mencionaFuente(t), false, t);
 });
+
+test('reconoce la aceptación funcional solo cuando el mensaje es la aceptación', () => {
+  for (const t of ['acepto', 'Acepto', 'aceptado', 'lo acepto', 'sí, acepto', 'ok acepto', 'acepto CA-02 y CA-03',
+    'acepto ca-02, ca-03', 'acepto todo', 'acepto los criterios', 'doy por aceptado el trabajo', 'listo, acepto, gracias', 'Accepted']) {
+    assert.ok(gate.isAcceptance(t), t);
+  }
+  for (const t of ['acepto, pero cambia el color', 'no acepto', '¿acepto?', 'acepto?', 'acepta el PR', 'aceptar el cambio en el login',
+    'sí', 'dale', 'acepto la propuesta y agrega un botón', `acepto ${'y '.repeat(80)}`, 'acepto\nahora haz otra cosa']) {
+    assert.ok(!gate.isAcceptance(t), t);
+  }
+});
+
+test('una aceptación no abre ni aprueba el GATE', () => {
+  const s = st();
+  gate.onPrompt(s, 'acepto', cfg, { aceptacion: true });
+  assert.strictEqual(s.gate.estado, 'inicial');
+  s.gate = { estado: 'pendiente', conPlan: true };
+  gate.onPrompt(s, 'acepto', cfg, { aceptacion: true });
+  assert.strictEqual(s.gate.estado, 'pendiente', 'un «acepto» no aprueba un plan pendiente');
+});
