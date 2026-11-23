@@ -30,4 +30,8 @@ Va en la memoria del proyecto (`.sdd/memoria/`), una vez, para no volver a pregu
 
 ## Escritura (con aprobación)
 - Comentario (discussion) con resumen y cómo probar; cambio de estado según el proceso del proyecto (Agile/Scrum/CMMI tienen estados distintos — consulta los válidos).
+- **Crear Tasks hijas de un PBI** (QA review, `qa-pbi-review`): `wit_work_item_write` con tipo `Task`, título,
+  descripción, y el area path e iteration path del PBI; luego `wit_work_item_link_write` para vincularla como hija
+  (o la operación de hijas del MCP, si la tiene). Antes, revisa los hijos existentes para no duplicar. Sin asignar
+  ni estimar. Cada escritura la confirma el usuario con el texto exacto a la vista.
 - Vincular PR/commit: mención `AB#123` en el commit o PR (se propone, no se ejecuta).

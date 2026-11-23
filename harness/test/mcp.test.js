@@ -27,6 +27,18 @@ test('Azure Boards: escribir un work item se confirma, no se bloquea (tracker-co
   }
 });
 
+test('QA review: crear una Task y vincularla al PBI se confirma (qa-pbi-review §5)', () => {
+  const crear = classifyMcp({ server: 'azure-devops', tool: 'wit_work_item_write',
+    args: { action: 'create', workItemType: 'Task' } });
+  const vincular = classifyMcp({ server: 'ado', tool: 'wit_work_item_link_write',
+    args: { action: 'add', type: 'parent' } });
+  const hija = d('azure-devops', 'wit_add_child_work_items');
+  for (const [nombre, r] of [['crear', crear], ['vincular', vincular], ['hija', hija]]) {
+    assert.strictEqual(r.decision, 'ask', nombre);
+    assert.ok(r.critical, `${nombre}: decisión del usuario`);
+  }
+});
+
 test('la decisión no depende del nombre que se le dé al servidor', () => {
   for (const tool of ['wit_work_item_write', 'repo_create_pull_request', 'wit_query']) {
     assert.strictEqual(d('azure-devops', tool).decision, d('ado', tool).decision, tool);
