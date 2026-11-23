@@ -49,7 +49,7 @@ Cada sub-agente parte de cero y relee lo que necesita: un sistema multi-agente g
 | `deps` | explorer ∥ deps-maintainer (auditoría) → **GATE** (lotes) → lotes independientes en paralelo → verifier por lote |
 | `doc` | explorer → doc-writer (escribe documentación porque es lo pedido) |
 | `qa` / `deploy-check` / `prototype` / `browser` | según su skill |
-`∥` = en paralelo. `qa*` y `ui-reviewer` solo si hay UI o entorno ejecutable. Una feature pequeña (1–3 archivos, sin datos ni API nuevos) usa el flujo `fix`.
+`∥` = en paralelo. `qa*` y `ui-reviewer` solo si hay UI o entorno ejecutable. Si el desarrollo viene de un PBI o HU del gestor, `qa*` es el **QA review contra el PBI** (`qa-pbi-review`: valida contra PBI, HU, Tasks, comentarios, adjuntos, wiki y Figma con diseño idéntico; reviewer ∥ qa-functional ∥ ui-reviewer, matriz por ítem y una Task por brecha, creada solo con el «sí» del usuario); corre aunque no haya entorno, con la columna navegador como bloqueada. Una feature pequeña (1–3 archivos, sin datos ni API nuevos) usa el flujo `fix`.
 Sin sub-agentes (o sin ejecución paralela) en la herramienta: ejecuta las mismas fases en secuencia.
 
 ## Delegar (mensaje al sub-agente)
@@ -77,6 +77,7 @@ Con el harness instalado el GATE se aplica por código: las ediciones de código
 - Con trabajo registrado: al empezar una tarea, `trabajo iniciar <tarea> --responsable <agente>`; al terminarla, `trabajo verificar <tarea>`. Solo ese resultado (evidencia del harness sobre el contenido actual) la da por hecha; si sus archivos cambian después, vuelve a «por reverificar». `trabajo` muestra qué falta y por qué (úsalo también al retomar o tras compactar).
 - Falla de verificación → re-delega la corrección con el detalle del fallo; máximo 2 reintentos por tarea, luego explica el bloqueo. El harness también bloquea una tarea que repite el mismo error («sin progreso»): detente y consulta al usuario.
 - Los **sensores del harness** (lint, tipos, tests y reglas propias de lo modificado) corren al terminar cada turno: un bloqueo `[harness]` es un fallo de verificación más; corrígelo o explica por qué no corresponde, sin ocultarlo. «No verificado» no es verde: dilo así en el informe.
+- **Seguridad al final de cada desarrollo** (`feature`, `fix`, `refactor`, `deps`, ticket): la verificación final incluye `security-audit` en modo guía sobre lo modificado (`sdd-verify` 3a), dentro del mismo verifier, sin agentes extra. Un hallazgo confirmado crítico o alto es un rechazo; los por validar y los medios/bajos se informan. Con PBI, los hallazgos pasan al QA review como brechas (`qa-pbi-review`). En pedidos pequeños sin verifier, aplícalo tú sobre el diff antes de cerrar. La **auditoría completa** (seis fases, informe fuera del repo en `~/security-audit-skill/`) corre solo si el usuario la pide.
 - **Nunca anules un rechazo** del verifier o del ui-reviewer: presenta la opción para cumplirlo y la de aceptar la excepción con su riesgo; decide el usuario.
 
 ## Informar al usuario (estilo)

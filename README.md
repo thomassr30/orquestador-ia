@@ -22,7 +22,7 @@ Se instala **una vez** y queda activo en **todos tus proyectos**.
 - [Herramientas compatibles](#herramientas-compatibles)
 - [Instalación](#instalación)
 - [Empezar en un proyecto nuevo](#empezar-en-un-proyecto-nuevo)
-- [Uso diario](#uso-diario)
+- [Uso diario](#uso-diario) · [Apagar y encender el harness](#apagar-y-encender-el-harness)
 - [Servidores MCP](#servidores-mcp) · [Azure DevOps](#azure-devops) · [Del work item al plan](#del-work-item-al-plan)
 - [Cuánto cuestan las skills](#cuánto-cuestan-las-skills) · [Skills que trae el proyecto](#skills-que-trae-el-proyecto) · [Perfiles de proyecto](#perfiles-de-proyecto) · [Varias tareas a la vez (worktrees)](#varias-tareas-a-la-vez-worktrees)
 - [Cómo funciona el harness](#cómo-funciona-el-harness)
@@ -302,7 +302,7 @@ muéstrame cómo se ve /clientes en móvil          → [SDD] Flujo: browser
 
 - **Pedido de cambio → plan → tu "sí"**: el agente explora y te muestra el plan en el chat. Apruébalo como te salga: `sí`, `dale`, `ok`, `ya`, `desarrolla`, `impleméntalo`, `procede con el plan`, `sí, pero…` (con o sin tilde). Antes de tu aprobación la IA puede leer, buscar y correr tests; lo que se frena son las ediciones y los comandos que el harness reconoce como escritura. Un comando que escribe sin que se reconozca (por ejemplo, dentro de un script) no lo frena el GATE.
 - **"directo"** para cambios triviales: edita sin plan y pasa igual por los sensores. Vale para ese mensaje.
-- **"sin sdd"** apaga el orquestador **para el resto de la conversación**: la IA trabaja como asistente normal, sin flujos, sub-agentes ni plan. **"con sdd"** lo vuelve a encender. Las reglas de git y secretos siguen activas.
+- **"sin sdd"** apaga el orquestador **para el resto de la conversación**: la IA trabaja como asistente normal, sin flujos, sub-agentes ni plan. **"con sdd"** lo vuelve a encender. Las reglas de git y secretos siguen activas. Para apagarlo en un proyecto (desde tu terminal) o solo el GATE, ver [Apagar y encender el harness](#apagar-y-encender-el-harness).
 - **Al terminar**, el harness revisa lint, tipos, tests y reglas propias de lo modificado. Si algo falla o un control obligatorio no se pudo verificar, el agente debe corregirlo; no puede presentarlo como verificado. Ver [Verificación de resultados](#verificación-de-resultados).
 - **Sin archivos de trabajo**: análisis, planes y reportes quedan en el chat. Si quieres un documento, pídelo.
 - **Git**: la lectura (`status`, `diff`, `log`, `show`, `blame`) es libre. Commit, push, pull, merge, rebase, reset, stash, checkout y ramas los puede hacer **con tu confirmación**: antes te explica qué hará (en un commit, te muestra el mensaje, sin firmas de IA), y si algo descarta cambios o reescribe la historia o el remoto lo dice.
@@ -320,9 +320,11 @@ muéstrame cómo se ve /clientes en móvil          → [SDD] Flujo: browser
 | **Agregar tests** a código existente | `/sdd-test <qué probar>` | Solo tests, tras tu aprobación |
 | **Refactorizar** sin cambiar el comportamiento | `/sdd-refactor <objetivo>` | ✅ tras tu aprobación |
 | **Revisar** código, una rama o los cambios sin commit | `/sdd-review [alcance]` | ❌ |
+| **Auditoría de seguridad** completa (skill `security-audit` de Cloudflare; al cerrar cada desarrollo ya corre en modo guía sobre lo modificado) | «haz una auditoría de seguridad del proyecto» | ❌ (informe en `~/security-audit-skill/`, fuera del repo) |
 | **Documentar** (arquitectura, API, modelo de datos) | `/sdd-doc <tema>` | Solo documentación |
 | **Navegador**: ver, inspeccionar o verificar visualmente | `/sdd-browser <qué>` | ❌ |
 | **QA funcional / UAT** | `/sdd-qa <qué probar>` | ❌ |
+| **QA review contra un PBI** (PBI, HU, Tasks, wiki y Figma idéntico; código + navegador + diseño medido; una Task hija por brecha, con tu «sí») | `/sdd-qa PBI 4521` (corre solo al cerrar un desarrollo con PBI) | ❌ (solo crea Tasks en Azure Boards con confirmación) |
 | **Diseño** de una pantalla (criticar, auditar, pulir, textos) | `/sdd-ux <pedido>` | Revisiones no; mejoras con plan |
 | **Trabajar un ticket** (Jira, Azure Boards, GitHub, GitLab, Linear) | `/sdd-ticket ABC-123` | ✅ tras tu aprobación |
 | **Prototipo** visual antes de implementar | `/sdd-prototype <pantalla o flujo>` | Solo el prototipo |
@@ -333,6 +335,53 @@ muéstrame cómo se ve /clientes en móvil          → [SDD] Flujo: browser
 | **Mejorar el orquestador** con evidencia | `/sdd-improve` | Solo con tu aprobación |
 
 </details>
+
+## Apagar y encender el harness
+
+Hay varias formas de apagarlo, según **hasta dónde** quieras llegar:
+
+| Quieres… | Cómo | Dónde | Sigue activo |
+|---|---|---|---|
+| Trabajar sin el flujo **en esta conversación** | Escribe `sin sdd` (vuelve con `con sdd`) | En el chat | Git con confirmación, secretos, permisos y sensores |
+| Quitar el flujo **en este proyecto** | `apagar` (vuelve con `encender`) | Tu terminal | Git con confirmación, secretos, permisos y puntos de restauración |
+| Apagar **todo** el harness en este proyecto | `apagar --todo --confirmar` (vuelve con `encender`) | Tu terminal | Nada: solo un aviso al iniciar la sesión |
+| Quitar **solo el GATE** y dejar los sensores | `"gate": "nunca"` en `.sdd/harness.json` | Archivo del proyecto | Todo lo demás |
+| Apagar el proyecto **a todo el equipo** | `"apagado": "flujo"` (o `"todo"`) en `.sdd/harness.json` y commitearlo | Archivo del proyecto | Según el nivel, como arriba |
+
+### Comandos
+
+Corre los comandos en la carpeta que abres con la IA, o pon la ruta del proyecto justo después del comando (`apagar <ruta>`, `encender <ruta>`).
+
+**macOS, Linux o Git Bash:**
+```bash
+node "$HOME/.sdd-orquestador/bin/sdd-harness.js" apagar                    # nivel «flujo»
+node "$HOME/.sdd-orquestador/bin/sdd-harness.js" apagar --todo             # solo muestra qué se apagaría
+node "$HOME/.sdd-orquestador/bin/sdd-harness.js" apagar --todo --confirmar # apaga todo
+node "$HOME/.sdd-orquestador/bin/sdd-harness.js" encender
+node "$HOME/.sdd-orquestador/bin/sdd-harness.js" estado                    # comprueba cómo quedó
+```
+
+**Windows (PowerShell):**
+```powershell
+node "$env:USERPROFILE\.sdd-orquestador\bin\sdd-harness.js" apagar
+node "$env:USERPROFILE\.sdd-orquestador\bin\sdd-harness.js" apagar --todo --confirmar
+node "$env:USERPROFILE\.sdd-orquestador\bin\sdd-harness.js" encender
+node "$env:USERPROFILE\.sdd-orquestador\bin\sdd-harness.js" estado
+```
+
+### Qué apaga cada nivel
+
+| Nivel | Se apaga | Sigue activo |
+|---|---|---|
+| `apagar` (flujo) | El GATE, los sensores al editar y al terminar, el tope de sub-agentes y los flujos [SDD]: la IA trabaja como asistente normal. Tampoco se escribe `sesion.md` en el repo. | Confirmación de commit y de git, bloqueo de secretos, permisos y puntos de restauración |
+| `apagar --todo` | Todo: el harness no decide nada en ese proyecto | Solo un aviso al iniciar la sesión. Pide `--confirmar` porque también quita las protecciones de secretos y git |
+
+### Lo que conviene saber
+- **El interruptor es tuyo y local.** Queda en el estado del harness (`~/.sdd-orquestador/estado/apagado/`), fuera del repositorio: no aparece en `git status` ni se commitea. Si además está la clave `apagado` en `.sdd/harness.json`, manda tu interruptor local. `encender` quita el interruptor local; si el proyecto sigue apagado por la clave, te lo dice.
+- **Solo tú puedes usarlo.** El hook bloquea `apagar` y `encender` si los intenta la IA, ningún permiso nativo los preaprueba, y el estado del harness es una ruta que la IA no puede escribir. Si se lo pides en el chat, te dará el comando para que lo corras tú.
+- **Cómo saber si está apagado:** `estado` y `doctor` muestran la línea `Harness: APAGADO …`, y la IA recibe un aviso, al iniciar la sesión o en tu siguiente mensaje si la sesión ya estaba abierta. En el nivel `todo`, la sesión abierta no recibe el aviso hasta la siguiente; si hace falta, escribe `sin sdd`.
+- **`"gate": "nunca"` frente a `apagar`:** `"gate": "nunca"` solo quita el GATE. `apagar` además quita los sensores y el tope de sub-agentes, y mientras está apagado manda sobre lo que diga `.sdd/harness.json` en esas claves.
+- **Quitarlo de todas tus herramientas** (no de un proyecto): `node install.js --no-hooks`. Conserva agentes y skills, pero también quita las protecciones de git y secretos.
 
 ## Servidores MCP
 
@@ -609,6 +658,13 @@ En pedidos medianos y grandes, el orquestador registra el plan con `sdd-harness.
 - **Sin progreso**: tres intentos seguidos con el mismo resultado fallido (`trabajo.maxIntentosSinProgreso`) dejan la tarea bloqueada.
 - **"Terminé" sin evidencia**: si el agente dice que terminó y el estado verificable dice que falta algo, el hook de fin de turno le muestra qué falta (una vez por situación).
 - **Técnicamente completo no es aceptado**: lo primero significa que todo lo automático tiene evidencia vigente; la aceptación funcional la marcas tú.
+- **Aceptar desde el chat**: cuando solo faltan criterios manuales, responde «acepto» (o «acepto CA-02 y CA-03», «lo acepto», «sí, acepto») y el hook que recibe tu mensaje registra la aceptación, igual que `trabajo aceptar`. No abre el GATE. Se acepta solo si:
+  - el plan está aprobado y no hay un plan nuevo propuesto;
+  - no hay preguntas abiertas;
+  - todos los criterios automáticos tienen evidencia vigente;
+  - el mensaje es solo la aceptación («acepto, pero cambia X» no cuenta).
+
+  Si algo de eso falta, la IA te dice qué. La IA no puede aceptar por ti: el comando sigue reservado al usuario. Para exigir la terminal, configura `"trabajo": { "aceptarEnChat": false }`.
 - El resumen del trabajo se entrega a la IA al iniciar y tras compactar.
 
 ```bash
@@ -747,7 +803,7 @@ Hay una configuración global en `~/.sdd-orquestador/harness.json` y otra por pr
 
 | Clave | Valores |
 |---|---|
-| `apagado` | `false` (por defecto) · `flujo` · `todo`. Lo maneja `sdd-harness.js apagar` / `encender` y manda sobre esta clave; ponerla en `.sdd/harness.json` apaga el proyecto para todo el equipo. Ver [Apagar y encender el harness en un proyecto](#apagar-y-encender-el-harness-en-un-proyecto). |
+| `apagado` | `false` (por defecto) · `flujo` · `todo`. Lo maneja `sdd-harness.js apagar` / `encender` y manda sobre esta clave; ponerla en `.sdd/harness.json` apaga el proyecto para todo el equipo. Ver [Apagar y encender el harness](#apagar-y-encender-el-harness). |
 | `gate` | `auto` (por defecto: exige plan salvo consulta, saludo, aprobación o pedido directo) · `pedido` (solo con un pedido de cambio reconocido por su texto, como hasta 3.0.0) · `siempre` (toda edición, también tras una consulta) · `nunca` (sin GATE por código) |
 | `modo` | `normal` (por defecto) · `estricto`. Ver [Modo estricto y fallas internas](#modo-estricto-y-fallas-internas). |
 | `sensores.alEditar` | Chequeo instantáneo de cada archivo editado (por defecto sí). |
@@ -765,27 +821,6 @@ Hay una configuración global en `~/.sdd-orquestador/harness.json` y otra por pr
 | `seguridad` | `contenidoExterno` (confirmar envíos de datos reconocidos tras leer algo externo) · `secretosEnCodigo` (bloquear claves con formato conocido en el código, por ediciones o comandos que escriben). Ambos activos por defecto. |
 
 Si un `harness.json` (global o del proyecto) tiene JSON inválido, el harness usa su última versión válida guardada (o los valores por defecto si no hay) y lo avisa al iniciar la sesión y en `doctor`.
-
-### Apagar y encender el harness en un proyecto
-
-Desde tu terminal, en la carpeta que abres con la IA (o con `[ruta]`):
-
-```bash
-node "$HOME/.sdd-orquestador/bin/sdd-harness.js" apagar                    # nivel «flujo»
-node "$HOME/.sdd-orquestador/bin/sdd-harness.js" apagar --todo             # solo muestra la vista previa
-node "$HOME/.sdd-orquestador/bin/sdd-harness.js" apagar --todo --confirmar
-node "$HOME/.sdd-orquestador/bin/sdd-harness.js" encender
-```
-
-| Nivel | Se apaga | Sigue activo |
-|---|---|---|
-| `apagar` (flujo) | El GATE, los sensores al editar y al terminar, el tope de sub-agentes y los flujos [SDD] (la IA trabaja como asistente normal). Tampoco se escribe `sesion.md` en el repo. | Confirmación de commit y de git, bloqueo de secretos, permisos y puntos de restauración |
-| `apagar --todo` | Todo: el harness no decide nada en ese proyecto | Solo un aviso al iniciar la sesión. Pide `--confirmar` porque también quita las protecciones de secretos y git |
-
-- **El interruptor es tuyo y local.** Queda en el estado del harness (`~/.sdd-orquestador/estado/apagado/`), fuera del repositorio: no aparece en `git status` ni se commitea. Para apagarlo a todo el equipo, pon `"apagado": "flujo"` (o `"todo"`) en `.sdd/harness.json`; si hay interruptor local, manda él. `encender` quita el local; si el proyecto sigue apagado por la clave, te lo dice.
-- **Solo el usuario.** El hook bloquea `apagar` y `encender` si los intenta el agente, ningún permiso nativo los preaprueba, y el estado del harness es una ruta que el agente no puede escribir.
-- **Se ve en `estado` y en `doctor`** (línea `Harness: APAGADO …`) y en el aviso que recibe la IA: al iniciar la sesión, o en su próximo mensaje si ya estaba abierta. En el nivel `todo` la sesión abierta no recibe el aviso hasta la siguiente; en esa, escribe `sin sdd` si hace falta.
-- **`"gate": "nunca"` sigue sirviendo** si solo quieres quitar el GATE y dejar los sensores. `apagar` ajusta además los sensores y el presupuesto, y manda sobre lo que diga `.sdd/harness.json` en esas claves mientras esté apagado.
 
 **Reglas propias y arquitectura.** Cuando corriges un error que no debe repetirse, o quieres que se respete la arquitectura, conviértelo en regla. El harness la revisa al escribir y el `mensaje` le dice a la IA cómo hacerlo bien:
 
@@ -1009,7 +1044,7 @@ node "$HOME/.sdd-orquestador/bin/sdd-harness.js" puntos           # puntos de re
 node "$HOME/.sdd-orquestador/bin/sdd-harness.js" workspace        # proyectos de la carpeta abierta o del workspace
 ```
 
-Solo tú, desde tu terminal: `aprobar`, `excepcion [control…] --motivo "…"`, `trabajo aceptar` y `trabajo descartar`.
+Solo tú, desde tu terminal: `aprobar`, `excepcion [control…] --motivo "…"`, `trabajo aceptar` (o «acepto» en el chat cuando solo faltan criterios manuales) y `trabajo descartar`.
 
 En el chat basta con `/sdd-status`.
 

@@ -91,9 +91,19 @@ El trabajo sigue solo, sin nuevas pausas, salvo decisiones críticas del harness
 3. Por cada frame, la **comparación obligatoria** de `figma-design` §5: navegador al ancho del frame, medición en
    números contra el inventario, sobrantes y corrección de cada diferencia. La hace quien no implementó
    (`sdd-ui-reviewer` o el revisor del proyecto), con el inventario en la delegación.
-4. Revisión del diff (`sdd-reviewer` o el revisor del proyecto) y verificación del harness en verde. Lo que quede
+4. Revisión del diff (`sdd-reviewer` o el revisor del proyecto), revisión de seguridad con `security-audit` en modo
+   guía sobre lo modificado (`sdd-verify` 3a) y verificación del harness en verde. Lo que quede
    «no verificado» se dice así.
-5. No des el ticket por terminado mientras `trabajo` muestre tareas sin evidencia, una comparación con diferencias sin
+5. **QA review contra el ticket** (`qa-pbi-review`): con las tareas verificadas, valida contra **todo** lo leído en los
+   pasos 1–2 (ticket, padre, hijos, comentarios, adjuntos, wiki) y contra Figma con diseño **idéntico**: código
+   (`sdd-reviewer`) ∥ app corriendo (`sdd-qa-functional` por MCP de navegador) ∥ comparación medida por frame
+   (`sdd-ui-reviewer`, reutilizando la del punto 3 si nada cambió después). Entrega la matriz y el veredicto, y
+   propone una Task por brecha. En Azure Boards se crean como hijas del PBI solo con el «sí» del usuario; en otros
+   gestores quedan como texto. No releas el ticket ni Figma: usa lo leído y el inventario. Las dudas que aparezcan
+   se le preguntan primero al usuario; las que no pueda responder van a una Task de consultas con contexto e
+   imágenes (`qa-pbi-review` §5–6): es la excepción a «el orquestador no escribe en el gestor» del paso 4, y también
+   se crea solo con su «sí».
+6. No des el ticket por terminado mientras `trabajo` muestre tareas sin evidencia, una comparación con diferencias sin
    explicar o una pregunta abierta que bloquee algo: entrega lo hecho y lo que falta, con su motivo.
 
 ## 7. Cuando llegue una respuesta
@@ -101,7 +111,8 @@ El trabajo sigue solo, sin nuevas pausas, salvo decisiones críticas del harness
 `trabajo iniciar`. Si la respuesta cambia el alcance, el plan nuevo queda como propuesta hasta que el usuario lo apruebe otra vez.
 
 ## 8. Cerrar
-Carga `release-notes` y entrega en el chat: estado de cada criterio de aceptación con su evidencia, la tabla de
+Carga `release-notes` y entrega en el chat: el veredicto y la matriz del QA review, las Tasks creadas (id y título) o
+propuestas, el estado de cada criterio de aceptación con su evidencia, la tabla de
 fidelidad por frame («elemento · propiedad · Figma · código · estado»), lo que quedó pendiente, el mensaje de commit
 sugerido, la descripción de PR y el comentario para el ticket (textos para que el usuario los use). Escribir en el
 gestor solo con aprobación; commit solo por el orquestador con confirmación del usuario, y el PR lo crea el usuario.

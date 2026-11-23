@@ -2,6 +2,40 @@
 
 ## Sin publicar
 
+### Aceptar el trabajo desde el chat
+- **El síntoma:** cuando solo faltaban criterios manuales, responder «acepto» en el chat no servía. El GATE lo trataba como un pedido de cambio nuevo y bloqueaba las ediciones, y la IA no podía ejecutar `trabajo aceptar` por ti, así que había que ir a la terminal.
+- **Ahora**, cuando solo faltan criterios manuales, «acepto» (o «aceptado», «lo acepto», «sí, acepto», «acepto CA-02 y CA-03») registra la aceptación funcional igual que `trabajo aceptar`, sin abrir el GATE. La registra el hook que recibe tu mensaje, no la IA: `trabajo aceptar` sigue reservado al usuario. La aceptación queda marcada con `via: chat` y en `sdd-harness registro` (evento `trabajo · aceptado`).
+- **Se acepta solo si se cumplen todas estas condiciones:**
+  - el plan está aprobado y no hay un plan nuevo propuesto;
+  - no hay preguntas abiertas;
+  - todos los criterios automáticos tienen evidencia vigente y falta al menos uno manual;
+  - el mensaje completo es la aceptación: «acepto, pero cambia X», un informe de otro agente o un texto pegado no cuentan.
+
+  Si algo falta, la IA recibe el motivo y te lo explica, y el intento queda en el registro como `aceptación no registrada`.
+- **Configurable:** `"trabajo": { "aceptarEnChat": false }` vuelve a exigir la terminal. Desde la terminal, `trabajo aceptar` funciona como antes y no exige esas condiciones.
+
+### Revisión de seguridad al final de cada desarrollo (skill `security-audit` de Cloudflare)
+- **Se incluye la skill [`security-audit`](https://github.com/cloudflare/security-audit-skill)** en `core/skills/security-audit/`. Es una copia sin modificar del commit `c1c8a8c`, con su licencia MIT, y `ORIGEN.md` explica cómo actualizarla. Se revisó completa antes de incluirla: los validadores `.cjs` solo leen archivos y no usan la red ni ejecutan comandos.
+- **Al cerrar cada desarrollo** (feature, fix, refactor, dependencias o ticket), el verifier la aplica en **modo guía** sobre lo modificado (`sdd-verify` 3a). Revisa qué fronteras de confianza cruza cada archivo tocado y si el cambio abre una vulnerabilidad real, con evidencia archivo:línea. No escribe archivos ni ejecuta código.
+  - Un hallazgo crítico o alto confirmado rechaza la verificación: decides tú si se corrige o se acepta la excepción.
+  - Con PBI, los hallazgos pasan al QA review como Tasks, sin pasos de explotación en el texto.
+- **La auditoría completa**, con seis fases e informe en `~/security-audit-skill/` fuera del repo, corre solo si la pides («haz una auditoría de seguridad»). La carpeta de salida se confirma contigo antes de empezar.
+- **Limitación en Windows**: los validadores de la skill usan `O_NOFOLLOW` y `O_NONBLOCK`, que Windows no tiene, y rechazan cualquier archivo (7 de sus 65 tests fallan allí). El modo guía no los usa. La auditoría completa hay que correrla en WSL o Linux. Se dejó la copia intacta y está documentado en `ORIGEN.md`.
+- Su descripción entra en el contexto de todas las sesiones, como la de cualquier otra skill. Si no la quieres, exclúyela en `config/skills.json`.
+
+### QA review contra el PBI al terminar un desarrollo
+- **Skill nueva `qa-pbi-review`.** Cuando un desarrollo viene de un PBI o HU (`sdd-ticket`, o `feature`/`fix` con PBI), antes de cerrar el orquestador valida lo terminado contra **toda** la especificación, no solo contra los criterios. Por MCP lee el PBI o la HU, su padre, sus Tasks, los comentarios, los adjuntos y las páginas de wiki enlazadas, y arma una lista de verificación donde cada ítem lleva su fuente. Tres validaciones corren en paralelo:
+  - `sdd-reviewer` revisa el código;
+  - `sdd-qa-functional` prueba la app corriendo con el MCP de navegador;
+  - `sdd-ui-reviewer` compara cada frame de Figma **en números** (tipografía, colores, espaciado, tamaños, íconos, textos) contra el inventario de `figma-design`. El criterio es **idéntico**: cualquier diferencia o elemento sobrante cuenta como brecha.
+
+  El resultado es una matriz «ítem (fuente) · código · navegador · diseño · estado» con una tabla de diferencias por frame y el veredicto.
+- **Una Task por brecha.** Cada criterio que no se cumple y cada bug encontrado se proponen como Task, con el criterio de referencia, lo observado y cómo comprobar la corrección. Las Tasks se crean como hijas del PBI en Azure Boards (`wit_work_item_write` + `wit_work_item_link_write`) **solo con el «sí» del usuario**, que el harness ya exigía. Si un hijo existente ya cubre la brecha, no se duplica, y no se tocan el estado ni las asignaciones del PBI. En otros gestores las Tasks quedan como texto propuesto.
+- **Dudas: primero a ti, después una Task de consultas.** Hay duda cuando las fuentes se contradicen, cuando falta un dato en el diseño, hay estados que Figma no dibuja o una regla no está definida en ninguna fuente. Primero se pregunta en el chat. Lo que no puedas responder va a una Task «Consultas: <PBI>» hija del PBI, redactada con la skill `humanizer` en español latino. Cada pregunta trae su contexto, qué dice cada fuente, las opciones que se ven, qué se usó por ahora y qué queda bloqueado, de modo que se entienda sin haber estado en la conversación.
+- **Imágenes en las Tasks**: la captura del frame de Figma (`get_screenshot`) junto a la de la app en la misma zona, y la del bug cuando falla. Se guardan fuera del proyecto. Si el MCP de Azure DevOps tiene una operación para adjuntar archivos, se suben con confirmación; si no la tiene, se entregan las rutas para que las arrastres al work item.
+- **También a pedido**: «QA review del PBI 4521» entra por `sdd-qa`. Integrado en `sdd-ticket` (§6 y cierre), en la fase `qa*` de `sdd-orchestrator`, en `sdd-qa-functional`, en `tracker-azure-boards` y en el enrutamiento de `global.md`.
+- Para que rija en tus sesiones hay que instalar: `node install.js`.
+
 ### Apagar y encender el harness en un proyecto con un comando
 - **`sdd-harness.js apagar` y `encender`**, desde tu terminal y por proyecto. Antes había que crear `.sdd/harness.json` a mano (`"gate": "nunca"`), y eso solo quitaba el GATE: los sensores seguían corriendo y bloqueando el fin del turno.
 - **Dos niveles.** `apagar` (flujo) quita el GATE, los sensores al editar y al terminar y el tope de sub-agentes, y la IA recibe el aviso de trabajar como asistente normal; siguen git con confirmación, secretos, permisos y puntos de restauración, y no se escribe `sesion.md` en el repo. `apagar --todo` apaga el harness por completo en ese proyecto y exige `--confirmar` (la vista previa va primero), porque también quita las protecciones de secretos y git.

@@ -26,7 +26,7 @@ JavaScript CommonJS en Node.js ≥18, sin dependencias; comandos y pruebas en pa
 
 ## Trampas conocidas
 - `loadConfig` parte de `structuredClone(DEFAULTS)`: sin ningún harness.json, `merge` devolvía el MISMO objeto y lo que se ajustaba después (apagado, gate, problemas) quedaba pegado para los demás proyectos del proceso. Cualquier ajuste nuevo sobre `cfg` es seguro; no vuelvas a mutar DEFAULTS.
-- Un `.json` cuenta como código (`CODE_EXT`): una tarea de `trabajo` que declare `config/harness.json` y un control `tests` no se puede verificar con solo documentación; declarar los .md aparte.
+- Un `.json` cuenta como código (`CODE_EXT`): una tarea de `trabajo` que declare `config/harness.json` y un control `tests` no se puede verificar con solo documentación; declarar los .md aparte.  Si sus sensores no producen resultados (ninguno revisa JSON), `verifyTask` igual corre «archivos» y los criterios manuales (arreglado 2026-11-23). `trabajo verificar` usa la copia instalada: para probar un arreglo de trabajo.js sin instalar, `node bin/sdd-harness.js trabajo verificar`.
 - El harness que protege las sesiones es la copia instalada en ~/.sdd-orquestador: los cambios del repo no rigen hasta instalar/actualizar.
 - Los tests no deben escribir credenciales literales (el propio harness lo bloquea): armarlas en tiempo de ejecución.
 - `claude` real está en C:\nodejs junto a node.exe: los tests de sdd-eval usan SDD_EVAL_CLAUDE_BIN y un PATH sin esa carpeta.
