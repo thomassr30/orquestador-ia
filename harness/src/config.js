@@ -21,7 +21,7 @@ const DEFAULTS = {
     maxBloqueos: 2,                // veces seguidas que se impide terminar con sensores en rojo
     paralelo: 2,               // proyectos del espacio que se verifican a la vez (1 = uno tras otro)
   },
-  permisos: { permitir: [], preguntar: [], denegar: [], mcpLibres: [], mcpBloquear: [], porDefecto: 'ask', permitirSecretos: false },
+  permisos: { permitir: [], preguntar: [], denegar: [], mcpLibres: [], mcpBloquear: [], porDefecto: 'ask', permitirSecretos: false, edicionesAutomaticas: true },
   salida: { compactar: true, maxCaracteres: 4000 }, // salidas largas de tests/lint/build → errores + resumen
   // ahorro | normal | libre · tope de sub-agentes por mensaje del usuario · minutos por pedido y tokens por sesión
   // (desactivados: null; los tokens solo se miden donde el cliente los expone, hoy Claude Code)

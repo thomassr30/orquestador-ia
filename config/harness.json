@@ -54,7 +54,9 @@
     "_porDefecto": "qué hacer con un comando que el harness no reconoce como seguro: ask (lo decide el cliente con sus propios permisos; en modo estricto, confirmación) o deny (bloquearlo).",
     "porDefecto": "ask",
     "_permitirSecretos": "true desactiva el bloqueo de lectura/escritura de archivos con secretos (.env, claves). No recomendado.",
-    "permitirSecretos": false
+    "permitirSecretos": false,
+    "_edicionesAutomaticas": "true (por defecto): una edición dentro del proyecto que pasó todos los controles del harness (plan aprobado, sin secretos ni reglas propias violadas, fuera de .git y de la configuración protegida) se permite sin el diálogo nativo de Claude Code o Copilot. Tus reglas deny/ask de la herramienta siguen valiendo. false: la herramienta pregunta según su propio modo de permisos.",
+    "edicionesAutomaticas": true
   },
   "_aprobaciones": "Confirmaciones en el chat (Codex, Gemini, Cursor, OpenCode; Claude y Copilot usan su diálogo nativo): cada una vale para la acción EXACTA (mismo comando, argumentos o contenido), una sola vez y durante vigenciaMin minutos. Con varias pendientes, responde «sí 1,3» o «sí a todas»; un «sí» solo no aprueba ninguna.",
   "aprobaciones": {

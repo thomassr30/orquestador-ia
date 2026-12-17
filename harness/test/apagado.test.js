@@ -76,7 +76,7 @@ test('flujo: ya no pide plan, pero git y secretos siguen controlados (y encendid
   await E(d, 'prompt', { prompt: 'agrega la exportación a Excel en el listado de clientes' });
   assert.ok((await E(d, 'pre', edit('a.js'))).decision, 'encendido: el GATE frena la edición sin plan aprobado');
   Ap.apagar(d, 'flujo');
-  assert.strictEqual(await E(d, 'pre', edit('a.js')), null, 'flujo: edita directo');
+  assert.strictEqual((await E(d, 'pre', edit('a.js'))).decision, 'allow', 'flujo: edita directo (sin el diálogo nativo)');
   assert.strictEqual((await E(d, 'pre', shell('git push origin main'))).decision, 'ask', 'git sigue pidiendo confirmación');
   assert.ok((await E(d, 'pre', edit(path.join(d, '.env'), ['K=1']))).decision, 'los archivos de secretos siguen protegidos');
 });

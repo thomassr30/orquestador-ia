@@ -20,8 +20,8 @@ test('reglas propias: bloquean el contenido nuevo con el mensaje de corrección'
   const bad = hook('claude', 'PreToolUse', { ...base, tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'src/app/icon.ts'), old_string: 'a', new_string: 'el.innerHTML = svg;' } }).hookSpecificOutput;
   assert.strictEqual(bad.permissionDecision, 'deny');
   assert.match(bad.permissionDecisionReason, /trusted-types.*componente de íconos propio/);
-  assert.strictEqual(hook('claude', 'PreToolUse', { ...base, tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'src/app/icon.ts'), old_string: 'a', new_string: 'this.svg.set(datos);' } }), null);
-  assert.strictEqual(hook('claude', 'PreToolUse', { ...base, tool_name: 'Write', tool_input: { file_path: path.join(dir, 'src/app/icon.spec.ts'), content: 'expect(el.innerHTML)' } }), null, 'los tests están exceptuados');
+  assert.strictEqual(hook('claude', 'PreToolUse', { ...base, tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'src/app/icon.ts'), old_string: 'a', new_string: 'this.svg.set(datos);' } }).hookSpecificOutput.permissionDecision, 'allow');
+  assert.strictEqual(hook('claude', 'PreToolUse', { ...base, tool_name: 'Write', tool_input: { file_path: path.join(dir, 'src/app/icon.spec.ts'), content: 'expect(el.innerHTML)' } }).hookSpecificOutput.permissionDecision, 'allow', 'los tests están exceptuados');
   assert.match(hook('codex', 'PreToolUse', { session_id: 'r2', cwd: dir, tool_name: 'apply_patch', tool_input: { command: '*** Begin Patch\n*** Update File: src/app/x.html\n+<div [innerHTML]="h"></div>\n*** End Patch' } }).hookSpecificOutput.permissionDecisionReason, /trusted-types/);
 });
 

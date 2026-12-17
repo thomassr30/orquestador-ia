@@ -203,7 +203,9 @@ function classifySegment(seg, extra) {
   if (matchesAny(norm, R.COMMIT_TOOLS)) {
     return { decision: 'ask', critical: true, git: true, gitRule: true, reason: 'crea commits (y quizá tags o una versión) con una herramienta de versionado (decisión crítica). Muestra al usuario qué commit, versión y tags creará antes de confirmar' };
   }
-  if (isGit && (matchesAny(gitSub, R.GIT_WRITE) || gitSub === 'stash')) {
+  // Git local y recuperable (add, fetch, stash push, worktree add, crear una rama): sin confirmación
+  if (isGit && (matchesAny(gitSub, R.GIT_LOCAL) || gitSub === 'stash' || /^branch [^\s-]\S*(?: [^\s-]\S*)?$/.test(gitSub))) return { decision: 'allow' };
+  if (isGit && matchesAny(gitSub, R.GIT_WRITE)) {
     const raw = ['git', ...n.tokens.slice(1)].join(' ');
     const destructive = R.GIT_DESTRUCTIVE.some(re => re.test(raw));
     // gitRule: la herramienta tiene su propia aprobación nativa para este prefijo (reglas de Codex, permisos de OpenCode)
@@ -216,6 +218,7 @@ function classifySegment(seg, extra) {
   if (matchesAny(norm, R.FORGE_WRITE)) return { decision: 'deny', reason: 'escritura en GitHub/GitLab bloqueada (PR, issues, comentarios, releases). Sugiérelo al usuario como texto.' };
   if (/^(sudo|runas|doas|su)\b/.test(norm)) return { decision: 'ask', critical: true, reason: 'requiere privilegios elevados' };
   if (matchesAny(norm, R.INFRA_ASK)) return { decision: 'ask', critical: true, reason: 'comando contra infraestructura, bases de datos o entornos reales (decisión crítica)' };
+  if (R.DB_DESTRUCTIVE.some(re => re.test(norm))) return { decision: 'ask', critical: true, reason: 'borra, reinicia o revierte datos de una base de datos (decisión crítica). Explica al usuario qué base y qué datos se pierden antes de confirmar' };
   if (matchesAny(norm, R.DELETE_ASK)) return { decision: 'ask', critical: true, reason: 'borra archivos o datos (decisión crítica)' };
   if (matchesAny(norm, R.DEPS_ASK)) return { decision: 'ask', critical: true, reason: 'agrega o modifica dependencias (decisión crítica)' };
   if (matchesAny(norm, extra.ask)) return { decision: 'ask', critical: true, reason: 'requiere aprobación por configuración' };
@@ -286,6 +289,46 @@ function expandPath(target) {
   }
   return UNRESOLVED.test(t) ? null : t;
 }
+/** Variables que el propio comando define («SP=/tmp/x; …», «export X=…»), con su valor sin comillas. */
+function assignments(cmd) {
+  const vars = {};
+  for (const m of String(cmd || '').matchAll(/(?:^|[;&|\n(]\s*|\bexport\s+|\blocal\s+)([A-Za-z_]\w*)=("[^"]*"|'[^']*'|[^\s;&|)]*)/g)) {
+    vars[m[1]] = m[2].replace(/^(["'])([\s\S]*)\1$/, '$2');
+  }
+  return vars;
+}
+
+/** Reemplaza $X y ${X} por los valores que el mismo comando les dio (hasta 3 pasadas, por variables encadenadas). */
+function substitute(target, vars) {
+  let t = String(target || '');
+  for (let i = 0; i < 3; i++) {
+    const next = t.replace(/\$\{(\w+)\}|\$(\w+)/g, (all, a, b) => (Object.hasOwn(vars, a || b) && !/[`]|\$\(/.test(vars[a || b]) ? vars[a || b] : all));
+    if (next === t) break;
+    t = next;
+  }
+  return t;
+}
+
+/**
+ * Resuelve un destino de escritura de un comando: expande las variables definidas en el mismo comando y, si lo único
+ * que queda sin resolver es el nombre del archivo (p. ej. «$SP/respaldo_$r.patch»), lo juzga por su carpeta. Una
+ * variable en el nombre no cambia de carpeta salvo que traiga separadores: si el comando le da uno, no se resuelve.
+ * @returns {string|null} la ruta (o una ruta representativa dentro de su carpeta), o null si no se puede saber.
+ */
+function resolveTarget(target, vars = {}) {
+  const t = substitute(String(target || '').trim().replace(/^(["'])([\s\S]*)\1$/, '$2'), vars);
+  const full = expandPath(t);
+  if (full) return full;
+  const cut = Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\'));
+  const name = t.slice(cut + 1);
+  // Sin carpeta («> $OUT») la variable puede ser cualquier ruta: no se adivina
+  if (cut < 0 || !name || name === '..' || !/\$/.test(name) || /[`*?%]/.test(name)) return null;
+  const used = [...name.matchAll(/\$\{(\w+)\}|\$(\w+)/g)].map(m => m[1] || m[2]);
+  if (used.some(v => Object.hasOwn(vars, v) && /[\\/]|\.\./.test(vars[v]))) return null;
+  const dir = expandPath(t.slice(0, cut) || '/');
+  return dir ? path.join(dir, name.replace(/[^\w.-]/g, '_')) : null;
+}
+
 /** Destinos de redirecciones (> y >>) fuera de comillas, sin descartes (/dev/null, nul) ni duplicaciones (>&2). */
 function redirectTargets(seg) {
   const out = [];
@@ -417,10 +460,13 @@ class Policy {
    * @param {string} o.root raíz del proyecto
    * @param {object} [o.config] sección "permisos" de la configuración del harness
    */
-  constructor({ root, config = {}, folders = [] }) {
+  constructor({ root, config = {}, folders = [], repos = [] }) {
     this.root = path.resolve(root);
     // Carpetas del espacio de trabajo (workspace multi-raíz o declarado): cuentan como "dentro"
     this.folders = [this.root, ...folders.map(f => path.resolve(f)).filter(f => !isInside(this.root, f))];
+    // Repositorios cuyos worktrees también cuentan como "dentro" (la raíz, las carpetas y los proyectos del espacio)
+    this.repos = [...new Set([...this.folders, ...repos.map(f => path.resolve(f))])];
+    this._worktrees = null;
     this.extra = {
       allow: config.permitir || [],
       ask: config.preguntar || [],
@@ -433,6 +479,16 @@ class Policy {
     this.protectedDirs = [SDD_HOME, ...AGENT_CONFIG_DIRS.map(inHome), ...AGENT_CONFIG_DIRS.map(d => path.join(this.root, d))];
     this.stateDir = path.join(SDD_HOME, 'estado');
     this.mcpFiles = [...MCP_CONFIG_FILES.map(inHome), ...MCP_CONFIG_FILES.map(f => path.join(this.root, f))];
+  }
+
+  /** Worktrees de los repositorios del proyecto que quedan fuera de sus carpetas (se calcula una vez, solo si hace falta). */
+  worktrees() {
+    if (!this._worktrees) {
+      const W = require('./worktree');
+      const all = this.repos.flatMap(r => { try { return W.family(r); } catch { return []; } });
+      this._worktrees = [...new Set(all.map(d => path.resolve(d)))].filter(d => !this.folders.some(f => isInside(f, d)));
+    }
+    return this._worktrees;
   }
 
   isSecret(abs) {
@@ -449,8 +505,9 @@ class Policy {
     const r = classifyCommand(command, this.extra);
     if (r.decision === 'deny') return r;
     // Lo que el comando escribe de forma reconocible pasa por las mismas protecciones que una edición
+    const vars = assignments(command);
     for (const target of writeTargets(command)) {
-      const resolved = expandPath(target);
+      const resolved = resolveTarget(target, vars);
       if (!resolved) {
         // No se puede saber dónde escribe: se trata como escritura fuera del proyecto (decisión del usuario).
         if (r.decision === 'ask' && r.critical) continue;
@@ -473,10 +530,23 @@ class Policy {
   checkPath(p, mode) {
     const abs = path.resolve(this.root, expandPath(p) || String(p || '.'));
     const rel = relPosix(this.root, abs);
-    const inside = this.folders.some(f => isInside(f, abs));
+    let inside = this.folders.some(f => isInside(f, abs));
+    // Un worktree del mismo repositorio (p. ej. ../api-29563, creado para una tarea) es parte del proyecto
+    const worktree = !inside && this.worktrees().find(d => isInside(d, abs));
+    if (worktree) inside = true;
     if (this.isSecret(abs)) return { decision: 'deny', abs, rel, inside, reason: `archivo con secretos (${path.basename(abs)}): no se lee ni se escribe` };
     if (mode === 'read') return { decision: inside ? 'allow' : 'ask', abs, rel, inside, reason: inside ? undefined : 'lectura fuera del proyecto' };
     if (isInside(this.stateDir, abs)) return { decision: 'deny', abs, rel, inside, reason: 'el estado del harness solo lo modifica el propio harness' };
+    // Memoria automática de Claude Code (~/.claude/projects/<proyecto>/memory/): notas del propio agente, no su
+    // configuración ni sus transcripciones (esas siguen protegidas). Quien la usa revisa que no lleve secretos.
+    if (/^\.claude\/projects\/[^/]+\/memory(\/|$)/.test(relPosix(HOME, abs))) return { decision: 'allow', abs, rel, inside, memoriaAgente: true };
+    if (worktree) {
+      // Las mismas protecciones de configuración que en la raíz, ahora relativas al worktree
+      const wrel = relPosix(worktree, abs);
+      if (AGENT_CONFIG_FILES.includes(wrel) || AGENT_CONFIG_DIRS.some(d => wrel === d || wrel.startsWith(d + '/'))) {
+        return { decision: 'ask', critical: true, abs, rel, inside, reason: 'modifica la configuración del harness o de los hooks del agente (el agente no cambia sus propias protecciones sin permiso del usuario)' };
+      }
+    }
     if (this.mcpFiles.some(f => isInside(f, abs)) && !this.protectedDirs.some(d => isInside(d, abs))) {
       return { decision: 'ask', critical: true, abs, rel, inside, reason: 'configura servidores MCP o la herramienta de IA (decisión del usuario). Muéstrale el cambio exacto' };
     }
@@ -495,4 +565,4 @@ class Policy {
   }
 }
 
-module.exports = { Policy, splitSegments, normalizeSegment, classifyCommand, matchPattern, tokenize, secretReference, mayWrite, writeTargets, expandPath };
+module.exports = { Policy, splitSegments, normalizeSegment, classifyCommand, matchPattern, tokenize, secretReference, mayWrite, writeTargets, expandPath, resolveTarget, assignments };

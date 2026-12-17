@@ -35,7 +35,7 @@ test('Claude Code: GATE, permisos, sensores al terminar y checkpoint de sesión'
 
   hook('claude', 'Stop', { ...base, last_assistant_message: 'Plan:\n1. …\n¿Apruebo la implementación? (sí / no / ajustes)' });
   assert.match(hook('claude', 'UserPromptSubmit', { ...base, prompt: 'sí, dale' }).json.hookSpecificOutput.additionalContext, /Plan aprobado/);
-  assert.strictEqual(hook('claude', 'PreToolUse', edit).json, null, 'con el plan aprobado se puede editar');
+  assert.strictEqual(hook('claude', 'PreToolUse', edit).json.hookSpecificOutput.permissionDecision, 'allow', 'con el plan aprobado se edita sin el diálogo nativo');
 
   fs.writeFileSync(path.join(dir, 'src/conf.json'), '{"a": 1,}');
   const fb = hook('claude', 'PostToolUse', { ...base, tool_name: 'Write', tool_input: { file_path: path.join(dir, 'src/conf.json') } }).json;

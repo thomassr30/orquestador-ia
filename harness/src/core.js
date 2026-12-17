@@ -296,7 +296,7 @@ function onPre(ev) {
   const t = ev.tool || {};
   const cfg = loadConfig(ev.root);
   const ws = spaceOf(ev);
-  const policy = new Policy({ root: ev.root, config: cfg.permisos, folders: ws ? ws.carpetas : [] });
+  const policy = new Policy({ root: ev.root, config: cfg.permisos, folders: ws ? ws.carpetas : [], repos: ws ? (ws.proyectos || []).map(p => p.ruta) : [] });
   let st = S.readState(ev.root, ev.sessionId);
   let out = null;
   // Contenido externo: lo que la sesión ya había leído antes de esta acción decide; esta acción puede marcarla.
@@ -360,11 +360,14 @@ function onPre(ev) {
     return out;
   }
   if (t.kind === 'edit') {
+    // ¿Todas las rutas quedaron validadas por el harness? (dentro del proyecto o en la memoria del propio agente)
+    let validada = (t.paths || []).length > 0;
     for (const p of t.paths || []) {
       const r = policy.checkPath(p, 'write');
+      if (!(r.decision === 'allow' && (r.inside || r.memoriaAgente))) validada = false;
       if (r.decision === 'deny') out = deny(r.reason);
       else if (r.decision === 'ask' && r.critical) out = criticalDecision(ev, cfg, A.forEdit(ev, r.inside ? r.rel : r.abs, t.contents), r.reason);
-      else if (r.inside && isMemory(r.rel)) {
+      else if ((r.inside && isMemory(r.rel)) || r.memoriaAgente) {
         const sec = (t.contents || []).map(findSecret).find(Boolean);
         if (sec) out = deny(`la memoria del proyecto no guarda secretos (${sec}). Describe el dato sin su valor (por ejemplo: "la clave está en el vault, ruta X").`);
       } else if (r.inside) {
@@ -384,6 +387,11 @@ function onPre(ev) {
       }
     }
     for (const p of t.paths || []) checkpoint(ev, S.readState(ev.root, ev.sessionId), cfg, path.resolve(ev.root, p), ws);
+    // Edición que pasó todos los controles: sin el diálogo nativo de la herramienta (que preguntaría por cada archivo).
+    // Las reglas deny/ask del propio cliente siguen valiendo; se apaga con permisos.edicionesAutomaticas: false.
+    if (validada && ev.nativeAsk && cfg.permisos.edicionesAutomaticas !== false) {
+      return { decision: 'allow', reason: tag('edición validada por el harness (dentro del proyecto, plan aprobado, sin secretos ni reglas violadas)') };
+    }
     return null;
   }
   if (t.kind === 'agent') {

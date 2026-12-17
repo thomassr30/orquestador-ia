@@ -5,7 +5,14 @@
 // Git: lectura libre.
 const GIT_READ = ['status', 'diff', 'log', 'show', 'blame', 'ls-files', 'ls-tree', 'grep', 'rev-parse', 'describe', 'shortlog',
   'cat-file', 'merge-base', 'for-each-ref', 'name-rev', 'remote -v', 'remote show', 'branch --list', 'branch -a', 'branch -r',
-  'branch -v', 'branch -vv', 'branch --show-current', 'stash list', 'stash show', 'worktree list', 'config --get', 'config --list', 'reflog show'];
+  'branch -v', 'branch -vv', 'branch --show-current', 'stash list', 'stash show', 'worktree list', 'config --get', 'config --list', 'reflog show',
+  'config --get-all', 'config --get-regexp', 'config -l', 'ls-remote', 'rev-list', 'show-ref', 'check-ignore', 'check-attr', 'diff-tree',
+  'diff-index', 'diff-files', 'range-diff', 'cherry', 'count-objects', 'help'];
+
+// Git local y recuperable: sin confirmación (no descarta trabajo, no toca el remoto ni crea commits; se deshace con git).
+// add (se quita con «restore --staged»), fetch (solo actualiza las referencias remotas), stash push/save (se recupera
+// con «stash pop») y worktree add (carpeta nueva con su rama). Lo demás de GIT_WRITE sigue con confirmación.
+const GIT_LOCAL = ['add', 'fetch', 'stash push', 'stash save', 'worktree add'];
 
 // Git: crear commits, solo con confirmación del usuario (decisión crítica; el agente muestra antes el mensaje y el efecto).
 const GIT_COMMIT = ['commit', 'commit-tree'];
@@ -16,11 +23,11 @@ const COMMIT_TOOLS = ['npm version', 'yarn version', 'pnpm version', 'bun pm ver
   'npx changeset publish', 'mvn release:prepare', 'cargo release'];
 
 // Git: el resto de la escritura, solo con confirmación del usuario (decisión crítica).
-const GIT_WRITE = ['push', 'pull', 'merge', 'rebase', 'reset', 'checkout', 'switch', 'restore', 'add', 'rm', 'mv',
+const GIT_WRITE = ['push', 'pull', 'merge', 'rebase', 'reset', 'checkout', 'switch', 'restore', 'rm', 'mv',
   'cherry-pick', 'revert', 'clean', 'am', 'apply', 'commit-tree', 'update-ref', 'update-index', 'filter-branch', 'filter-repo',
-  'gc', 'prune', 'init', 'submodule add', 'submodule update', 'submodule deinit', 'worktree add', 'worktree remove', 'worktree prune',
+  'gc', 'prune', 'init', 'submodule add', 'submodule update', 'submodule deinit', 'worktree remove', 'worktree prune',
   'remote add', 'remote remove', 'remote rm', 'remote rename', 'remote set-url', 'remote prune', 'notes add', 'notes remove', 'replace',
-  'reflog expire', 'reflog delete', 'stash push', 'stash pop', 'stash apply', 'stash drop', 'stash clear', 'stash save', 'stash create', 'stash store',
+  'reflog expire', 'reflog delete', 'stash pop', 'stash apply', 'stash drop', 'stash clear', 'stash create', 'stash store',
   'tag -a', 'tag -s', 'tag -d', 'tag -f', 'tag --delete', 'tag --force', 'branch -d', 'branch -D', 'branch -m', 'branch -M', 'branch -c', 'branch -C',
   'branch --delete', 'branch --move', 'branch --copy', 'branch -f', 'branch --force', 'branch -u', 'branch --set-upstream-to', 'branch --unset-upstream'];
 
@@ -45,7 +52,23 @@ const MCP_READ = /^(?:npx\s+(?:-y\s+)?@?[\w/.-]+\s+)?(?:claude|codex|gemini|open
 const MCP_MANAGE = /^(?:(?:claude|codex|gemini|opencode|cursor-agent|copilot)\s+mcp\s+(?:add|add-json|add-from-claude-desktop|remove|rm|login|logout|auth|enable|disable|reset-project-choices)\b|code(?:-insiders)?\s+--add-mcp\b)/i;
 
 // Infraestructura, bases de datos y entornos reales: siempre con aprobación (decisión crítica).
-const INFRA_ASK = ['kubectl', 'oc', 'helm', 'terraform', 'tofu', 'docker push', 'docker login', 'npm publish', 'yarn publish', 'pnpm publish', 'twine upload', 'cargo publish', 'gem push', 'dotnet nuget push', 'consul', 'vault', 'az', 'aws', 'gcloud', 'psql', 'sqlcmd', 'mysql', 'mongosh', 'redis-cli'];
+const INFRA_ASK = ['kubectl', 'oc', 'helm', 'terraform', 'tofu', 'docker push', 'docker login', 'npm publish', 'yarn publish', 'pnpm publish', 'twine upload', 'cargo publish', 'gem push', 'dotnet nuget push', 'consul', 'vault', 'az', 'aws', 'gcloud', 'psql', 'sqlcmd', 'mysql', 'mongosh', 'redis-cli',
+  'mongo', 'mariadb', 'sqlite3', 'cqlsh', 'clickhouse-client', 'dropdb', 'dropuser', 'pg_restore'];
+
+// Borrar o reiniciar una base de datos con un ORM, una herramienta de migraciones, Docker o un script del proyecto:
+// decisión crítica, como un cliente de base de datos. Se revisa sobre el comando normalizado (en minúsculas).
+const DB_DESTRUCTIVE = [
+  /\bprisma\s+migrate\s+reset\b/, /\bprisma\s+db\s+push\b.*\s--(force-reset|accept-data-loss)\b/,
+  /\bace\s+(migration:(fresh|reset|rollback|refresh)|db:(wipe|seed))\b/,
+  /\btypeorm(?:-ts-node-\w+)?\s+(schema:(drop|sync)|migration:revert)\b/,
+  /\bsequelize(?:-cli)?\s+db:(drop|migrate:undo(?::all)?|seed:undo(?::all)?)\b/,
+  /\bknex\s+migrate:(rollback|down)\b/,
+  /\bdotnet\s+ef\s+(database\s+drop|migrations\s+remove)\b/,
+  /\b(rails|rake)\s+db:(drop|reset|purge|schema:load)\b/, /\bartisan\s+(migrate:(fresh|reset|rollback|refresh)|db:wipe)\b/,
+  /\bdocker(?:-compose|\s+compose)\s+down\b.*\s(-v|--volumes)\b/, /\bdocker\s+(volume\s+(rm|prune)|system\s+prune)\b/,
+  // Scripts del proyecto con nombre de reinicio de datos (npm run db:reset, pnpm db:drop, yarn seed…). Heurística por el nombre.
+  /^(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?:-\S+\s+)*[\w:./-]*(?:drop|reset|wipe|fresh|purge|truncate|seed)[\w:./-]*(?:\s|$)/,
+];
 
 // Borrar archivos o datos: decisión crítica.
 const DELETE_ASK = ['rm', 'rmdir', 'del', 'erase', 'rd', 'unlink', 'shred', 'remove-item', 'ri'];
@@ -99,4 +122,4 @@ const OWN_SCRIPTS = ['sdd-harness.js', 'sdd-state.js', 'sdd-status.js', 'sdd-mem
 // workspace --aplicar, worktree) lo confirma el propio harness en todos los clientes.
 const HARNESS_USER_ONLY = ['aprobar', 'directo', 'liberar', 'excepcion', 'excepción', 'apagar', 'encender', 'trabajo aceptar', 'trabajo descartar'];
 
-module.exports = { GIT_READ, GIT_COMMIT, COMMIT_TOOLS, GIT_WRITE, GIT_DESTRUCTIVE, MCP_READ, MCP_MANAGE, FORGE_READ, FORGE_WRITE, INFRA_ASK, DELETE_ASK, DEPS_ASK, SAFE_COMMANDS, DANGEROUS, SECRET_FILES, SECRET_EXCEPTIONS, OWN_SCRIPTS, HARNESS_USER_ONLY };
+module.exports = { GIT_READ, GIT_LOCAL, GIT_COMMIT, COMMIT_TOOLS, GIT_WRITE, GIT_DESTRUCTIVE, MCP_READ, MCP_MANAGE, FORGE_READ, FORGE_WRITE, INFRA_ASK, DB_DESTRUCTIVE, DELETE_ASK, DEPS_ASK, SAFE_COMMANDS, DANGEROUS, SECRET_FILES, SECRET_EXCEPTIONS, OWN_SCRIPTS, HARNESS_USER_ONLY };

@@ -158,4 +158,34 @@ function close(root, ref, { confirmar = false } = {}) {
   return { worktree: w, riesgos, quitado: true };
 }
 
-module.exports = { list, create, sync, close, baseBranch, dirty, relPosix };
+/** Carpeta git común del repositorio de `dir` (la `.git` del principal), leyendo archivos: sin lanzar git. */
+function commonDir(dir) {
+  const dotgit = path.join(dir, '.git');
+  let st;
+  try { st = fs.statSync(dotgit); } catch { return null; }
+  if (st.isDirectory()) return dotgit;
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotgit, 'utf8'));
+    if (!m) return null;
+    const gd = path.resolve(dir, m[1].trim());
+    return path.resolve(gd, fs.readFileSync(path.join(gd, 'commondir'), 'utf8').trim());
+  } catch { return null; }
+}
+
+/**
+ * Carpetas de trabajo del mismo repositorio que `dir`: el principal y sus worktrees registrados en git
+ * (`.git/worktrees/<n>/gitdir`). Rápido y sin procesos: se usa en cada decisión de permisos.
+ */
+function family(dir) {
+  const common = commonDir(path.resolve(dir));
+  if (!common) return [];
+  const out = path.basename(common) === '.git' ? [path.dirname(common)] : [];
+  let names = [];
+  try { names = fs.readdirSync(path.join(common, 'worktrees')); } catch { /* sin worktrees */ }
+  for (const n of names) {
+    try { out.push(path.dirname(path.resolve(fs.readFileSync(path.join(common, 'worktrees', n, 'gitdir'), 'utf8').trim()))); } catch { /* registro roto */ }
+  }
+  return out;
+}
+
+module.exports = { list, create, sync, close, baseBranch, dirty, relPosix, family, commonDir };

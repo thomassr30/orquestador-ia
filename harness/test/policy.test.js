@@ -31,8 +31,8 @@ test('git: lectura libre; commit y el resto con confirmación crítica (aunque v
     assert.match(r.reason, /quita la línea de atribución/, c);
   }
   assert.strictEqual(d('git commit -m "feat: x\\n\\nCo-authored-by: Juan Pérez <juan@empresa.cl>"'), 'ask', 'coautor humano: no es atribución de IA');
-  for (const c of ['git -C x push', 'cd x && git push', 'git checkout -b y', 'git stash', 'git branch -D main', 'cmd /c "git push"', 'powershell -NoProfile -Command "git reset --hard"',
-    'bash -lc "git add ."', 'git merge main', 'git rebase --continue', 'git pull', 'git fetch', 'git ci -m x']) {
+  for (const c of ['git -C x push', 'cd x && git push', 'git checkout -b y', 'git stash pop', 'git stash drop', 'git branch -D main', 'cmd /c "git push"', 'powershell -NoProfile -Command "git reset --hard"',
+    'bash -lc "git add . && git push"', 'git merge main', 'git rebase --continue', 'git pull', 'git ci -m x', 'git restore src/a.ts', 'git checkout -- src/a.ts', 'git tag -a v1 -m x', 'git clean -fd']) {
     const r = p.checkCommand(c);
     assert.strictEqual(r.decision, 'ask', c);
     assert.strictEqual(r.critical, true, c);
@@ -115,6 +115,90 @@ test('rutas: secretos, .git, configuración del harness y fuera del proyecto', (
   assert.strictEqual(w('.claude/settings.local.json').critical, true);
   assert.strictEqual(w('/etc/hosts').decision, 'ask');
   assert.strictEqual(w(path.join(root, 'src', 'b.ts')).decision, 'allow');
+});
+
+test('git local y recuperable sin confirmación: add, fetch, stash push, worktree add, crear rama y lecturas', () => {
+  for (const c of ['git add .', 'git add -A src', 'git -C ../api add package.json', 'bash -lc "git add ."', 'git fetch', 'git fetch origin develop',
+    'git stash', 'git stash push -m wip', 'git stash save wip', 'git worktree add ../api-29563 -b feature/29563', 'git branch feature/x', 'git branch feature/x develop',
+    'git ls-remote origin', 'git rev-list --count HEAD', 'git config --get-regexp alias', 'git check-ignore -v a.log']) {
+    assert.strictEqual(d(c), 'allow', c);
+  }
+  // Lo que descarta trabajo, toca el remoto o crea commits sigue siendo crítico
+  for (const c of ['git add . && git commit -m x', 'git stash pop', 'git branch -d x', 'git worktree remove ../x', 'git push']) {
+    assert.strictEqual(p.checkCommand(c).critical, true, c);
+  }
+});
+
+test('worktrees del mismo repositorio cuentan como dentro del proyecto; una carpeta hermana cualquiera no', () => {
+  const fs = require('fs');
+  const base = tmp('wt-');
+  const root = path.join(base, 'api');
+  const wt = path.join(base, 'api-29563');
+  const otra = path.join(base, 'otra');
+  fs.mkdirSync(path.join(root, '.git', 'worktrees', 'api-29563'), { recursive: true });
+  fs.mkdirSync(wt, { recursive: true });
+  fs.mkdirSync(otra, { recursive: true });
+  fs.writeFileSync(path.join(root, '.git', 'worktrees', 'api-29563', 'gitdir'), path.join(wt, '.git') + '\n');
+  fs.writeFileSync(path.join(root, '.git', 'worktrees', 'api-29563', 'commondir'), '../..\n');
+  fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(root, '.git', 'worktrees', 'api-29563')}\n`);
+  const pr = new Policy({ root });
+  const r = pr.checkPath(path.join(wt, 'scripts', 'sonar_local.mjs'), 'write');
+  assert.strictEqual(r.decision, 'allow');
+  assert.strictEqual(r.inside, true);
+  assert.strictEqual(pr.checkPath(path.join(wt, '.git', 'config'), 'write').decision, 'deny', '.git del worktree');
+  assert.strictEqual(pr.checkPath(path.join(wt, '.sdd', 'harness.json'), 'write').critical, true, 'configuración del harness en el worktree');
+  assert.strictEqual(pr.checkPath(path.join(wt, '.claude', 'settings.json'), 'write').critical, true, 'configuración del agente en el worktree');
+  assert.strictEqual(pr.checkPath(path.join(wt, '.env'), 'write').decision, 'deny', 'secretos en el worktree');
+  assert.strictEqual(pr.checkPath(path.join(otra, 'a.ts'), 'write').inside, false, 'carpeta hermana que no es worktree: fuera del proyecto');
+  // Desde el worktree, el repositorio principal también es parte del proyecto
+  assert.strictEqual(new Policy({ root: wt }).checkPath(path.join(root, 'src', 'a.ts'), 'write').decision, 'allow');
+  // Un comando que escribe en el worktree tampoco pregunta
+  assert.notStrictEqual(pr.checkCommand(`echo x > "${path.join(wt, 'notas.txt').replace(/\\/g, '/')}"`).critical, true);
+});
+
+test('memoria automática de Claude: se escribe sin confirmación; transcripciones y configuración siguen protegidas', () => {
+  const { HOME } = require('../src/paths');
+  const mem = p.checkPath(path.join(HOME, '.claude', 'projects', 'c--proyecto', 'memory', 'MEMORY.md'), 'write');
+  assert.strictEqual(mem.decision, 'allow');
+  assert.strictEqual(mem.memoriaAgente, true);
+  assert.strictEqual(p.checkPath(path.join(HOME, '.claude', 'projects', 'c--proyecto', 'sesion.jsonl'), 'write').critical, true);
+  assert.strictEqual(p.checkPath(path.join(HOME, '.claude', 'settings.json'), 'write').critical, true);
+  assert.strictEqual(p.checkPath(path.join(HOME, '.claude', 'projects', 'c--proyecto', 'memory', '.env'), 'write').decision, 'deny');
+});
+
+test('destinos con variables: se resuelven las del mismo comando y, si solo falta el nombre del archivo, decide la carpeta', () => {
+  const { resolveTarget, assignments } = require('../src/policy');
+  const tmpd = require('os').tmpdir().replace(/\\/g, '/');
+  assert.deepStrictEqual(assignments('SP=/tmp/x; export OUT="b c"; for r in a b; do git diff > $SP/respaldo_$r.patch; done'), { SP: '/tmp/x', OUT: 'b c' });
+  assert.ok(resolveTarget('$SP/respaldo_$r.patch', { SP: '/tmp/x' }).replace(/\\/g, '/').startsWith('/tmp/x/'), 'la variable del nombre no cambia de carpeta');
+  assert.strictEqual(resolveTarget('$SP/a.txt', {}), null, 'carpeta sin resolver: no se adivina');
+  assert.strictEqual(resolveTarget('$OUT', {}), null, 'una variable sola puede ser cualquier ruta');
+  assert.strictEqual(path.resolve(resolveTarget('/tmp/x/$r', { r: '../../etc/passwd' })), path.resolve('/etc/passwd'), 'con el valor del comando se juzga la ruta real');
+  assert.strictEqual(resolveTarget('/tmp/x/a_$r', { r: '$OTRA/../x' }), null, 'si el nombre queda con separadores sin resolver, no se adivina');
+  assert.strictEqual(p.checkCommand('R=../../../etc/hosts; echo x > src/$R').critical, true, 'la ruta real cae fuera del proyecto');
+  assert.strictEqual(resolveTarget('$SP/a', { SP: '$(mktemp -d)' }), null, 'sustituciones de comandos no se evalúan');
+  // De punta a punta: el temporal del sistema es libre; una carpeta sin resolver sigue preguntando
+  assert.notStrictEqual(p.checkCommand(`SP="${tmpd}/sdd"; git diff > $SP/respaldo_$r.patch`).critical, true);
+  assert.strictEqual(p.checkCommand('git diff > $DESTINO/x.patch').critical, true);
+  assert.notStrictEqual(p.checkCommand('echo x > src/$nombre.txt').critical, true, 'dentro del proyecto con variable en el nombre');
+});
+
+test('bases de datos: borrar o reiniciar con ORM, migraciones, Docker o scripts del proyecto es decisión crítica', () => {
+  for (const c of ['npx prisma migrate reset', 'pnpm prisma migrate reset --force', 'npx prisma db push --force-reset', 'node ace migration:fresh --seed', 'node ace db:wipe',
+    'node ace migration:rollback', 'npx typeorm schema:drop -d src/data-source.ts', 'npx typeorm-ts-node-commonjs migration:revert -d x', 'npx sequelize-cli db:drop',
+    'npx sequelize db:migrate:undo:all', 'npx knex migrate:rollback --all', 'dotnet ef database drop --force', 'php artisan migrate:fresh', 'rails db:reset',
+    'docker compose down -v', 'docker-compose down --volumes', 'docker volume rm pgdata', 'docker system prune -a', 'dropdb laboratorio', 'pg_restore --clean -d app x.dump',
+    'mongo app --eval "db.dropDatabase()"', 'sqlite3 dev.db "DROP TABLE x"', 'npm run db:reset', 'pnpm db:drop', 'yarn seed', 'npm run migrate:fresh',
+    'cd api && npm run db:wipe', 'psql -c "DROP DATABASE app"', 'sqlcmd -Q "TRUNCATE TABLE muestras"']) {
+    const r = p.checkCommand(c);
+    assert.strictEqual(r.decision, 'ask', c);
+    assert.strictEqual(r.critical, true, c);
+  }
+  // Lo habitual del desarrollo no se confunde con borrar datos
+  for (const c of ['npx prisma generate', 'npx prisma migrate status', 'node ace serve --watch', 'npm run test', 'npm run lint', 'docker compose down', 'docker compose up -d',
+    'npm ls reset-css', 'npx typeorm migration:show -d x']) {
+    assert.notStrictEqual(p.checkCommand(c).critical, true, c);
+  }
 });
 
 test('separación de comandos compuestos respeta comillas y 2>&1', () => {

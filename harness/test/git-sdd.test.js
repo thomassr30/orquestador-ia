@@ -31,7 +31,8 @@ test('git por herramienta: Claude Code pregunta con su diálogo; Codex deja la a
   }
   // Con el plan pendiente, git sigue disponible con confirmación (para resolver problemas de git)
   hook('claude', 'UserPromptSubmit', { session_id: 'g', cwd: dir, prompt: 'agrega un filtro por fecha' });
-  assert.strictEqual(bash('claude', 'git stash').hookSpecificOutput.permissionDecision, 'ask');
+  assert.strictEqual(bash('claude', 'git stash pop').hookSpecificOutput.permissionDecision, 'ask');
+  assert.strictEqual(bash('claude', 'git stash'), null, 'git stash (push) es local y recuperable: sin confirmación');
 });
 
 test('detecta líneas de atribución de cualquier IA, no las de personas ni menciones en texto', () => {

@@ -380,21 +380,22 @@ function permissionRules() {
 }
 // ---------- git: lectura libre, escritura y commit con aprobación (deny > ask > allow en Claude Code) ----------
 // Fuente única: harness/src/rules.js (las mismas reglas que aplican los hooks del harness)
-const { GIT_READ, GIT_COMMIT, COMMIT_TOOLS, GIT_WRITE, FORGE_READ, FORGE_WRITE, INFRA_ASK } = require('./harness/src/rules');
+const { GIT_READ, GIT_LOCAL, GIT_COMMIT, COMMIT_TOOLS, GIT_WRITE, FORGE_READ, FORGE_WRITE, INFRA_ASK } = require('./harness/src/rules');
 const HC = require('./harness/src/hooks-config');
 const WS = require('./harness/src/workspace');
 
 const CLAUDE_RULES = {
-  allow: [...GIT_READ.map(c => `Bash(git ${c}:*)`), 'Bash(git branch)', 'Bash(git remote)', 'Bash(git stash list)', ...FORGE_READ.map(c => `Bash(${c}:*)`)],
+  // Lectura y git local recuperable (add, fetch, stash push, worktree add) sin preguntar
+  allow: [...GIT_READ.map(c => `Bash(git ${c}:*)`), ...GIT_LOCAL.map(c => `Bash(git ${c}:*)`), 'Bash(git branch)', 'Bash(git remote)', 'Bash(git stash list)', 'Bash(git stash)', ...FORGE_READ.map(c => `Bash(${c}:*)`)],
   deny: [...FORGE_WRITE.map(c => `Bash(${c}:*)`)],
   // (no se pone 'git:*' en ask: ask tiene prioridad sobre allow y bloquearía la lectura; lo no listado ya pregunta por defecto)
-  ask: [...INFRA_ASK.map(c => `Bash(${c}:*)`), ...GIT_WRITE.map(c => `Bash(git ${c}:*)`), 'Bash(git stash)',
+  ask: [...INFRA_ASK.map(c => `Bash(${c}:*)`), ...GIT_WRITE.map(c => `Bash(git ${c}:*)`),
     ...GIT_COMMIT.filter(c => !GIT_WRITE.includes(c)).map(c => `Bash(git ${c}:*)`), ...COMMIT_TOOLS.map(c => `Bash(${c}:*)`)],
 };
 // OpenCode: el último patrón que coincide gana → orden: general (ask) → lectura (allow) → commit (ask) → escritura en la forja (deny)
 const OPENCODE_RULES = [
   ...['git *', 'gh *', 'glab *', ...INFRA_ASK.map(c => `${c} *`)].map(k => [k, 'ask']),
-  ...GIT_READ.map(c => [`git ${c}*`, 'allow']), ['git branch', 'allow'], ...FORGE_READ.map(c => [`${c}*`, 'allow']),
+  ...GIT_READ.map(c => [`git ${c}*`, 'allow']), ...GIT_LOCAL.map(c => [`git ${c}*`, 'allow']), ['git branch', 'allow'], ['git stash', 'allow'], ...FORGE_READ.map(c => [`${c}*`, 'allow']),
   ...GIT_COMMIT.map(c => [`git ${c}*`, 'ask']), ...COMMIT_TOOLS.map(c => [`${c}*`, 'ask']), ...FORGE_WRITE.map(c => [`${c}*`, 'deny']),
 ];
 

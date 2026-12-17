@@ -137,7 +137,7 @@ test('regla soloLectura: bloquea crear o editar esos archivos y no inunda la rev
     assert.strictEqual(o.permissionDecision, 'deny', ti.tool_name);
     assert.match(o.permissionDecisionReason, /«kit».*El kit no se toca: usa src\/custom/);
   }
-  assert.strictEqual(hook({ tool_name: 'Edit', tool_input: { file_path: path.join(d, 'src/app/a.tsx'), old_string: '', new_string: 'x' } }), null);
+  assert.strictEqual(hook({ tool_name: 'Edit', tool_input: { file_path: path.join(d, 'src/app/a.tsx'), old_string: '', new_string: 'x' } }).permissionDecision, 'allow');
   const reglas = [{ nombre: 'kit', archivos: 'src/kit/**', soloLectura: true, mensaje: 'm' }];
   assert.strictEqual(compile(reglas)[0].tipo, 'soloLectura');
   assert.deepStrictEqual(scanFile(d, 'src/kit/boton.tsx', 'a\nb\n', reglas), [], 'lo que ya existe no es una violación');

@@ -85,7 +85,7 @@ test('reglas, protecciones, sensores y deshacer de cada proyecto', () => {
   const v = edit('api/src/domain/u.ts', "import axios from 'axios';");
   assert.strictEqual(decision(v), 'deny', 'la regla del proyecto api aplica con rutas relativas a api');
   assert.match(v.hookSpecificOutput.permissionDecisionReason, /dominio-api/);
-  assert.ok(!decision(edit('front/src/domain/u.ts', "import axios from 'axios';")), 'en front esa regla no aplica');
+  assert.strictEqual(decision(edit('front/src/domain/u.ts', "import axios from 'axios';")), 'allow', 'en front esa regla no aplica');
   assert.strictEqual(decision(edit('api/.sdd/harness.json', '{}')), 'ask', 'la configuración de cada proyecto está protegida');
   assert.strictEqual(decision(edit('front/.git/config', 'x')), 'deny', '.git de cada repo');
   // Puntos: uno por repo tocado, mismo turno

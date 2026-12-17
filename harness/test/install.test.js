@@ -30,6 +30,11 @@ test('instala el harness en las 6 herramientas', () => {
   assert.ok(!claude.permissions.deny.some(r => /commit|npm version/.test(r)), 'commit ya no está en deny');
   assert.ok(claude.permissions.deny.includes('Bash(gh pr create:*)'), 'la escritura en la forja sigue bloqueada');
   assert.ok(claude.permissions.ask.includes('Bash(git push:*)'), 'push con confirmación');
+  for (const r of ['Bash(git add:*)', 'Bash(git fetch:*)', 'Bash(git stash)', 'Bash(git stash push:*)']) {
+    assert.ok(claude.permissions.allow.includes(r), `git local sin preguntar: ${r}`);
+    assert.ok(!claude.permissions.ask.includes(r), `git local no queda en ask (ask gana sobre allow): ${r}`);
+  }
+  assert.ok(claude.permissions.ask.includes('Bash(git stash pop:*)'), 'stash pop con confirmación');
   assert.deepStrictEqual(claude.attribution, { commit: '', pr: '' }, 'sin líneas de atribución en commits y PR');
   assert.ok(claude.permissions.ask.includes('Bash(psql:*)'));
   const codex = read('.codex/hooks.json');
