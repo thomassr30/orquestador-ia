@@ -2,6 +2,29 @@
 
 ## Sin publicar
 
+### Confirmaciones solo para lo crítico
+- **El síntoma:** en un proyecto multi-repo con worktrees se acumularon más de 750 pedidos de confirmación (en dos archivos de registro de eventos), la mayoría por acciones rutinarias:
+  - ~390 por git local (`add`, `fetch`, `stash`…);
+  - ~280 por ediciones en worktrees hermanos, tratadas como «fuera del proyecto»;
+  - ~160 por redirecciones con variables (`> $SP/respaldo_$r.patch`);
+  - las notas de la memoria automática de Claude Code.
+
+  Además, Claude Code en su modo por defecto preguntaba por cada edición dentro del proyecto, porque el harness no se pronunciaba.
+- **Ediciones automáticas:** una edición dentro del proyecto que pasó todos los controles (plan aprobado, sin secretos, sin reglas propias violadas, fuera de `.git` y de la configuración protegida) recibe `allow` en Claude Code y Copilot, sin diálogo por archivo. Las reglas `deny`/`ask` del usuario en la herramienta siguen valiendo, y en modo plan de Claude Code el `allow` no tiene efecto. Se apaga con `permisos.edicionesAutomaticas: false`.
+- **Worktrees:** los worktrees del mismo repositorio, y de los repos del espacio de trabajo, cuentan como parte del proyecto, con las mismas protecciones. Se leen de `.git/worktrees/*/gitdir`, sin lanzar git (`worktree.family`).
+- **Memoria de Claude Code** (`~/.claude/projects/*/memory/`): se escribe sin confirmación, pero sin secretos. Las transcripciones y la configuración siguen protegidas.
+- **Variables en destinos de escritura:** se resuelven las que define el mismo comando (`SP=…`, `export X=…`). Si solo falta resolver el nombre del archivo, decide la carpeta. Una carpeta sin resolver, una variable sola (`> $OUT`) o una sustitución `$(…)` siguen pidiendo confirmación.
+- **Git local y recuperable sin confirmación:** `add`, `fetch`, `stash`/`stash push`/`stash save`, `worktree add`, crear una rama y más lecturas (`ls-remote`, `rev-list`, `show-ref`, `check-ignore`, `config --get-regexp`…). Commit, push, pull, merge, rebase, reset, restore, checkout, `stash pop/drop`, tags, borrar ramas y todo lo destructivo siguen con confirmación. Los permisos nativos que escribe el instalador (Claude Code, OpenCode y las reglas de Codex) siguen la misma lista (`GIT_LOCAL` en `rules.js`).
+
+### Borrar o reiniciar una base de datos es decisión crítica, también por ORM o scripts
+- **El hueco:** los clientes de base de datos (`psql`, `sqlcmd`, `mysql`, `mongosh`) ya pedían confirmación, pero un reinicio hecho con un ORM o una herramienta de migraciones pasaba como «comando no reconocido». Por ejemplo `npx prisma migrate reset`, `node ace migration:fresh` o `db:wipe`, `typeorm schema:drop`, `sequelize db:drop`, `dotnet ef database drop` o `docker compose down -v`. Esos comandos los decidía la herramienta con sus propios permisos, y en modo automático, o con `npx` permitido, corrían sin preguntar.
+- **Ahora** son decisión crítica (`DB_DESTRUCTIVE` en `rules.js`):
+  - reinicios, borrados y reversiones de Prisma, AdonisJS, TypeORM, Sequelize, Knex, EF Core, Rails y Laravel;
+  - `docker compose down -v`, `docker volume rm/prune` y `docker system prune`;
+  - los scripts del proyecto cuyo nombre dice `drop`, `reset`, `wipe`, `fresh`, `purge`, `truncate` o `seed` (`npm run db:reset`, `pnpm db:drop`…);
+  - más clientes: `mongo`, `mariadb`, `sqlite3`, `cqlsh`, `clickhouse-client`, `dropdb`, `dropuser` y `pg_restore`.
+- **Límite:** lo de los scripts es una heurística por el nombre. Un script con otro nombre que borre datos se agrega por proyecto en `permisos.preguntar`.
+
 ### Aceptar el trabajo desde el chat
 - **El síntoma:** cuando solo faltaban criterios manuales, responder «acepto» en el chat no servía. El GATE lo trataba como un pedido de cambio nuevo y bloqueaba las ediciones, y la IA no podía ejecutar `trabajo aceptar` por ti, así que había que ir a la terminal.
 - **Ahora**, cuando solo faltan criterios manuales, «acepto» (o «aceptado», «lo acepto», «sí, acepto», «acepto CA-02 y CA-03») registra la aceptación funcional igual que `trabajo aceptar`, sin abrir el GATE. La registra el hook que recibe tu mensaje, no la IA: `trabajo aceptar` sigue reservado al usuario. La aceptación queda marcada con `via: chat` y en `sdd-harness registro` (evento `trabajo · aceptado`).

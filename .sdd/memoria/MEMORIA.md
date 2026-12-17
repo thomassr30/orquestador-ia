@@ -9,7 +9,7 @@ JavaScript CommonJS en Node.js ≥18, sin dependencias; comandos y pruebas en pa
 
 ## Mapa de módulos (harness/src)
 - `core.js`: decide cada evento (pre/post/stop/prompt/session/compact); falla cerrada para lo crítico (failSafe).
-- `policy.js` (permisos, destinos de escritura de Bash), `gate.js` (GATE del plan), `aprobaciones.js` (confirmación exacta por HMAC, un uso).
+- `policy.js` (permisos, destinos de escritura de Bash con variables del mismo comando; worktrees del repo vía `worktree.family` y la memoria de Claude cuentan como permitidos), `gate.js` (GATE del plan), `aprobaciones.js` (confirmación exacta por HMAC, un uso).
 - `state.js` (estado v2: candado con dueño, escritura atómica, .bak, cuarentena, migración), `eventos.js` (JSONL correlacionado, redacción, rotación).
 - `resultado.js` (contrato aprobado/fallido/no_verificado/bloqueado/excepcion), `sensors.js` (controles + línea base), `verificacion.js` (cambios por git, huella, excepciones).
 - `trabajo.js`: requisitos, tareas, evidencias; plan congelado al aprobar el GATE.
@@ -37,6 +37,8 @@ JavaScript CommonJS en Node.js ≥18, sin dependencias; comandos y pruebas en pa
 - Comandos de scripts propios que se le indican al agente: siempre `{{SDD_HOME}}` (en core/) o `paths.harnessCmd()` (en harness/src), nunca `$HOME`. Los permisos nativos de cada cliente comparan el texto del comando contra la ruta resuelta (`hooks-config.ownScriptPerms`); con `$HOME` el asistente pregunta cada vez. Lo prueba `permisos-nativos.test.js`.
 - `npm run update` se niega con cambios sin commit (hace pull): para probar cambios locales usar `node install.js`.
 - «Determining…» (u otra palabra rotando) al terminar una tarea, en la extensión de VS Code, = el turno sigue abierto porque el hook Stop está verificando (lint/tipos/tests, hasta `presupuestoSeg` 600 s; el hook admite 900 s). Para diagnosticarlo: `sdd-harness registro` (eventos `sensores · iniciados/iniciado` sin `fin de turno` después = colgado o lento; el resultado trae `total N s` y `(N s)` por control). Los proyectos de un espacio se verifican de a `sensores.paralelo` (2); con 1 vuelve a ser secuencial.
+- Un `allow` del hook en Claude Code no salta las reglas `ask`/`deny` de settings.json (y no actúa en modo plan): para liberar un comando hay que sacarlo también de las reglas nativas de install.js (CLAUDE_RULES/OPENCODE_RULES salen de rules.js; `GIT_LOCAL` = git libre). Las ediciones validadas devuelven `allow` (nativeAsk); los tests que esperaban `null` en una edición permitida ahora esperan `allow`.
+- `classifyCommand` rechaza cualquier comando que mencione `.sdd-orquestador/estado` (aunque solo lea): para revisar eventos usa Grep, no Bash.
 - El repo no tiene etiquetas y ni la 3.0.0 ni la 3.1.0 están publicadas: los cambios nuevos van en su entrada del CHANGELOG; no reescribir entradas de versiones anteriores (2.8.0 salió con 3 niveles).
 
 ## Contexto relevante
