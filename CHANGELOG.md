@@ -2,6 +2,12 @@
 
 ## Sin publicar
 
+### Tests: menos errores falsos según el proyecto
+- **Angular 21+ (Vitest):** `ng test` se arma según el builder del target `test` en `angular.json`. Solo Karma recibe `--browsers=ChromeHeadless`; con `@angular/build:unit-test` (Vitest, el predeterminado desde la v21) y Web Test Runner va `--watch=false`, y el Jest de Angular va sin opciones (no acepta `--watch`). Antes `--browsers` pasaba Vitest a modo navegador y fallaba por faltar `@vitest/browser`/Playwright. En workspaces con varios proyectos se prueba el proyecto de los archivos tocados.
+- **Se respeta el script `test`:** con jest y vitest se conservan `--config`, `--project`, `cross-env`, variables (`NODE_ENV=test jest`) y `node … jest.js`; se quitan solo el modo observación y los filtros de archivos. Un script compuesto (`build && jest`) se corre tal cual como suite completa.
+- **Atribución:** en la suite completa, una falla solo se atribuye al cambio si una línea de error o de traza nombra un archivo tocado (antes bastaba con que la salida lo nombrara, aunque fuera en un test que pasó).
+- **Herramienta faltante:** falta de `@vitest/browser`, Playwright, jsdom/happy-dom, navegador que no arranca u «Unknown argument» quedan como «no verificado», no como fallo del código.
+
 ### Deshacer solo lo de la IA, por tarea o por archivos, sin perder tus cambios (A08)
 - **El problema:** `deshacer` devolvía los archivos enteros al punto de antes del turno. Si después editaste a mano alguno de esos archivos, tus cambios se perdían también, y no había forma de deshacer una sola tarea.
 - **Ahora:** al terminar cada turno que modificó archivos se guarda también cómo quedaron (`refs/despues/<id>` en el almacén interno). Con `deshacer --tarea T-01` (los archivos que declara la tarea, desde que empezó) o `deshacer --solo a.js,src/` se quita solo el cambio de la IA: si el archivo sigue como lo dejó la IA vuelve al estado anterior; si lo editaste después, el cambio de la IA se aplica al revés con una fusión de 3 vías (`git merge-file`) y lo tuyo se conserva. Varios turnos se deshacen del más reciente al más antiguo.

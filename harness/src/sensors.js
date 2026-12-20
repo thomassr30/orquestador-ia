@@ -88,17 +88,91 @@ function testRunner(root, modRoot, { test, pm, js, angular }) {
   if (!js.length || !test || /no test specified/i.test(test)) return null;
   const has = name => localBin(root, modRoot, name);
   const headless = '--browsers=ChromeHeadless';
-  // Angular y Karma: una pasada y Chrome headless. Sin Chrome el control queda omitido, no aprobado.
-  if (/\bng test\b/.test(test) && has('ng')) return { runner: 'angular/karma', cmd: `npx --no-install ng test --watch=false ${headless}`, scoped: false };
+  // Angular: el comando depende del builder del target «test» (Karma, Vitest desde la v21, Jest, Web Test Runner).
+  const ng = () => { const a = angularTest(modRoot, js); return { runner: `angular/${a.builder}`, cmd: a.cmd, scoped: false }; };
+  if (/\bng test\b/.test(test) && has('ng')) return ng();
   if (/\bkarma\b/.test(test) && has('karma')) return { runner: 'karma', cmd: `npx --no-install karma start --single-run ${headless}`, scoped: false };
-  if (angular && has('ng')) return { runner: 'angular/karma', cmd: `npx --no-install ng test --watch=false ${headless}`, scoped: false };
-  if (/\bvitest\b/.test(test)) return { runner: 'vitest', ...batched(js, l => `npx --no-install vitest related --run --passWithNoTests ${l}`), scoped: true };
-  if (/\bjest\b/.test(test)) return { runner: 'jest', ...batched(js, l => `npx --no-install jest --ci --passWithNoTests --findRelatedTests ${l}`), scoped: true };
+  if (angular && has('ng') && !/\b(?:vitest|jest)\b/.test(test)) return ng();
+  const own = scriptRunner(test);
+  if (/\bvitest\b/.test(test)) {
+    if (own && own.runner === 'vitest') return { runner: 'vitest', ...batched(js, l => `${own.base} related --run --passWithNoTests ${own.flags}${l}`), env: own.env, scoped: true };
+    if (!own && !WATCH.test(test)) return { runner: 'script test (vitest)', cmd: pm === 'npm' ? 'npm test' : `${pm} test`, scoped: false };
+    return { runner: 'vitest', ...batched(js, l => `npx --no-install vitest related --run --passWithNoTests ${l}`), scoped: true };
+  }
+  if (/\bjest\b/.test(test)) {
+    if (own && own.runner === 'jest') return { runner: 'jest', ...batched(js, l => `${own.base} ${own.flags}--ci --passWithNoTests --findRelatedTests ${l}`), env: own.env, scoped: true };
+    if (!own && !WATCH.test(test)) return { runner: 'script test (jest)', cmd: pm === 'npm' ? 'npm test' : `${pm} test`, scoped: false };
+    return { runner: 'jest', ...batched(js, l => `npx --no-install jest --ci --passWithNoTests --findRelatedTests ${l}`), scoped: true };
+  }
   if (/\bmocha\b/.test(test) && has('mocha')) return { runner: 'mocha', cmd: 'npx --no-install mocha', scoped: false };
   if (/\bjasmine\b/.test(test) && has('jasmine')) return { runner: 'jasmine', cmd: 'npx --no-install jasmine', scoped: false };
   // Script propio: sirve tal cual, salvo que quede observando cambios.
   if (WATCH.test(test)) return null;
   return { runner: 'script test', cmd: pm === 'npm' ? 'npm test' : `${pm} test`, scoped: false };
+}
+
+/**
+ * Script «test» de un solo comando que invoca jest o vitest: se conserva lo que el proyecto le pasa (--config,
+ * --project, cross-env, variables) y se quitan el modo observación y los subcomandos de vitest. Antes se armaba un
+ * «npx jest …» pelado y los proyectos con configuración propia fallaban por configuración, no por el código.
+ * @returns {{runner:string, pre:string, flags:string, env:object}|null} null si el script es compuesto (&&, |, ;)
+ */
+function scriptRunner(test) {
+  const t = String(test).trim();
+  if (/&&|\|\||[|;<>`]|\$\(/.test(t)) return null;
+  const toks = t.match(/"[^"]*"|'[^']*'|\S+/g) || [];
+  const i = toks.findIndex(x => /^(?:.*[\/])?(jest|vitest)(?:\.js|\.cmd|\.mjs)?$/.test(x.replace(/^["']|["']$/g, '')));
+  if (i < 0) return null;
+  const runner = toks[i].replace(/^["']|["']$/g, '').match(/(jest|vitest)(?:\.\w+)?$/)[1];
+  const env = {}; const pre = [];
+  for (const x of toks.slice(0, i)) {
+    const m = x.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+    if (m && !pre.length) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+    else if (!/^(?:npx|pnpm|yarn|bunx|exec|dlx|--no-install)$/.test(x)) pre.push(x);
+  }
+  // «node --opcion ruta/a/jest.js»: se respeta la invocación tal cual; si no, el binario local vía npx
+  const base = pre[0] === 'node' ? [...pre, toks[i]].join(' ') : `npx --no-install ${pre.length ? `${pre.join(' ')} ` : ''}${runner}`;
+  const rest = toks.slice(i + 1); const flags = [];
+  for (let k = 0; k < rest.length; k++) {
+    const x = rest[k];
+    if (runner === 'vitest' && k === 0 && /^(?:run|watch|dev|related)$/.test(x)) continue;
+    if (/^(?:--watch|--watchAll|-w)(?:=.*)?$/.test(x) || /^--(?:no-)?watch(?:All)?=/.test(x)) continue;
+    if (/^--(?:run|ci|passWithNoTests|coverage)$/.test(x)) continue;
+    if (!x.startsWith('-') && !/^-/.test(rest[k - 1] || '')) continue; // filtros de archivos del script: los reemplazan los cambiados
+    flags.push(x);
+  }
+  return { runner, base, flags: flags.length ? `${flags.join(' ')} ` : '', env };
+}
+
+/**
+ * Angular: comando de «ng test» según el builder y el proyecto de los archivos tocados.
+ * Karma: una pasada headless. Vitest (@angular/build:unit-test, por defecto desde la v21) y Web Test Runner: una
+ * pasada, sin --browsers (con Vitest, --browsers lo pasa a modo navegador y exige @vitest/browser y Playwright).
+ * Jest de Angular no acepta --watch: corre una vez solo.
+ */
+function angularTest(modRoot, files) {
+  const aj = readJson(path.join(modRoot, 'angular.json')) || {};
+  const projects = aj.projects || {};
+  const target = p => p && (p.architect || p.targets || {}).test;
+  const withTest = Object.entries(projects).filter(([, p]) => target(p));
+  const rootOf = p => String(p.root || '').replace(/\\/g, '/').replace(/\/$/, '');
+  let pick = withTest.length === 1 ? withTest[0] : null;
+  if (withTest.length > 1) {
+    const hits = withTest.filter(([, p]) => rootOf(p) && files.some(f => f === rootOf(p) || f.startsWith(`${rootOf(p)}/`))).sort((a, b) => rootOf(b[1]).length - rootOf(a[1]).length);
+    pick = hits[0] || withTest.find(([, p]) => !rootOf(p)) || null;
+  }
+  const name = withTest.length > 1 && pick ? ` ${quote(pick[0])}` : '';
+  const kinds = (pick ? [pick] : withTest).map(([, p]) => {
+    const t = target(p); const b = String(t.builder || '');
+    if (/:karma$/.test(b) || (/:unit-test$/.test(b) && (t.options || {}).runner === 'karma')) return 'karma';
+    if (/:unit-test$/.test(b)) return 'vitest';
+    if (/build-angular:jest$/.test(b)) return 'jest';
+    if (/:web-test-runner$/.test(b)) return 'wtr';
+    return 'otro';
+  });
+  const kind = !kinds.length ? 'karma' : kinds.every(k => k === kinds[0]) ? kinds[0] : 'mixto';
+  const flags = kind === 'karma' ? ' --watch=false --browsers=ChromeHeadless' : kind === 'vitest' || kind === 'wtr' ? ' --watch=false' : '';
+  return { cmd: `npx --no-install ng test${name}${flags}`, builder: kind };
 }
 
 /** Comandos detectados para un módulo y sus archivos cambiados. */function detect(root, modRoot, files) {
@@ -164,14 +238,18 @@ function plan(root, changed, cfg) {
     for (const f of files) { const m = moduleRootFor(root, f); if (!groups.has(m)) groups.set(m, []); groups.get(m).push(f); }
     for (const [mod, gfiles] of groups) {
       const det = detect(root, mod, gfiles);
-      for (const n of pending) if (det[n]) steps.push({ nombre: n, cmd: det[n].cmd, ...(det[n].lotes ? { lotes: det[n].lotes } : {}), runner: det[n].runner, scoped: det[n].scoped, cwd: mod, modulo: relPosix(root, mod), files: gfiles.map(f => relPosix(mod, path.resolve(root, f))) });
+      for (const n of pending) if (det[n]) steps.push({ nombre: n, cmd: det[n].cmd, ...(det[n].lotes ? { lotes: det[n].lotes } : {}), ...(det[n].env && Object.keys(det[n].env).length ? { env: det[n].env } : {}), runner: det[n].runner, scoped: det[n].scoped, cwd: mod, modulo: relPosix(root, mod), files: gfiles.map(f => relPosix(mod, path.resolve(root, f))) });
     }
   }
   return steps;
 }
 
-const MISSING_TOOL = /(No binary for ChromeHeadless|Cannot start ChromeHeadless|CHROME_BIN|could not determine executable to run|is not recognized as an internal or external command|no se reconoce como un comando interno o externo|command not found|: not found|npm ERR! missing script|npm error missing script|Oops! Something went wrong!.*ESLint|Cannot find module '(?:eslint|typescript|vitest|jest)')/is;
-const mentionsAny = (output, files = []) => { const o = String(output || '').replace(/\\/g, '/'); return files.some(f => o.includes(f)); };
+const MISSING_TOOL = /(No binary for ChromeHeadless|Cannot start ChromeHeadless|CHROME_BIN|could not determine executable to run|is not recognized as an internal or external command|no se reconoce como un comando interno o externo|command not found|: not found|npm ERR! missing script|npm error missing script|Oops! Something went wrong!.*ESLint|Cannot find module '(?:eslint|typescript|vitest|jest)'|Cannot find (?:package|module) '(?:@vitest\/browser[\w-]*|playwright|webdriverio|jsdom|happy-dom|jest-environment-jsdom)'|Executable doesn't exist at|npx playwright install|Failed to launch the browser process|Could not find Chrome|Unknown arguments?: )/is;
+/** ¿Algún error de la salida apunta a un archivo tocado? Solo cuentan líneas de error: un «PASS x.spec.ts» o un listado de lo que corrió no culpa al cambio. */
+const mentionsAny = (output, files = []) => {
+  const lines = String(output || '').replace(/\\/g, '/').split('\n').filter(l => ERROR_LINE.test(l) || /^\s+at\s/.test(l));
+  return files.some(f => lines.some(l => l.includes(f)));
+};
 
 // ---------- Línea base: errores que ya existían en el último commit, para no culpar al cambio sin evidencia ----------
 const ERROR_LINE = /(error|✗|×|✖|FAIL|failed|panic:|undefined:|cannot |\.(?:[jt]sx?|go|vue|html|scss|css)[:(]\d+)/i;
@@ -219,7 +297,7 @@ async function runLotes(s, timeoutMs, deadline) {
   for (const cmd of cmds) {
     const left = deadline - Date.now();
     if (left <= 0) { timedOut = true; break; }
-    const r = await runShell(cmd, { cwd: s.cwd, timeoutMs: Math.min(timeoutMs, left) });
+    const r = await runShell(cmd, { cwd: s.cwd, env: s.env, timeoutMs: Math.min(timeoutMs, left) });
     outs.push(r.output);
     if (r.timedOut) { timedOut = true; break; }
     if (r.code !== 0 && code === 0) { code = r.code; fallo = r.output; }
@@ -297,7 +375,7 @@ async function takeBaseline(root, cfg, codeFiles) {
   for (const s of steps) {
     const left = deadline - Date.now();
     if (left < 5000) break;
-    const r = await runShell(s.cmd, { cwd: s.cwd, timeoutMs: Math.min(cfg.sensores.timeoutSeg * 1000, left) });
+    const r = await runShell(s.cmd, { cwd: s.cwd, env: s.env, timeoutMs: Math.min(cfg.sensores.timeoutSeg * 1000, left) });
     if (r.timedOut || (r.code !== 0 && MISSING_TOOL.test(r.output.slice(0, 2000)))) continue;
     controles[`${s.modulo}:${s.nombre}`] = { lineas: r.code === 0 ? [] : errorLines(r.output, s.cwd), code: r.code };
   }

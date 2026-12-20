@@ -272,3 +272,54 @@ test('A07: cero pruebas ejecutadas con código 0 queda «no verificado», nunca 
   assert.strictEqual(mudo.results[0].estado, 'aprobado');
   assert.match(mudo.results[0].motivo, /no se pudo leer/);
 });
+
+test('Angular: el comando de ng test sigue al builder (Vitest desde la v21 no recibe --browsers)', () => {
+  const ngProj = (builder, options = {}, extra = {}) => {
+    const projects = { app: { root: '', architect: { test: { builder, options } } }, ...extra };
+    const d = project({ 'package.json': JSON.stringify({ scripts: { test: 'ng test' } }), 'angular.json': JSON.stringify({ projects }), 'src/app/x.ts': '', 'projects/lib/src/y.ts': '' });
+    bin(d, 'ng');
+    return d;
+  };
+  const cmdOf = (d, f = 'src/app/x.ts') => detect(d, d, [f]).tests;
+  const vit = cmdOf(ngProj('@angular/build:unit-test'));
+  assert.strictEqual(vit.cmd, 'npx --no-install ng test --watch=false');
+  assert.strictEqual(vit.runner, 'angular/vitest');
+  assert.match(cmdOf(ngProj('@angular/build:unit-test', { runner: 'karma' })).cmd, /--browsers=ChromeHeadless/);
+  assert.match(cmdOf(ngProj('@angular-devkit/build-angular:karma')).cmd, /ng test --watch=false --browsers=ChromeHeadless$/);
+  assert.strictEqual(cmdOf(ngProj('@angular-devkit/build-angular:jest')).cmd, 'npx --no-install ng test', 'el jest de Angular no acepta --watch');
+  // Varios proyectos: se prueba el de los archivos tocados
+  const multi = ngProj('@angular/build:unit-test', {}, { lib: { root: 'projects/lib', architect: { test: { builder: '@angular/build:karma' } } } });
+  assert.strictEqual(cmdOf(multi, 'projects/lib/src/y.ts').cmd, 'npx --no-install ng test "lib" --watch=false --browsers=ChromeHeadless');
+  assert.strictEqual(cmdOf(multi).cmd, 'npx --no-install ng test "app" --watch=false');
+});
+
+test('jest y vitest respetan la configuración del script test', () => {
+  const t = script => { const d = project({ 'package.json': JSON.stringify({ scripts: { test: script } }), 'src/a.ts': '' }); return detect(d, d, ['src/a.ts']).tests; };
+  const j = t('cross-env TZ=UTC jest --config jest.unit.config.js --watch');
+  assert.strictEqual(j.cmd, 'npx --no-install cross-env TZ=UTC jest --config jest.unit.config.js --ci --passWithNoTests --findRelatedTests "src/a.ts"');
+  const e = t('NODE_ENV=test jest -c jest.config.ts');
+  assert.deepStrictEqual(e.env, { NODE_ENV: 'test' });
+  assert.match(e.cmd, /^npx --no-install jest -c jest\.config\.ts --ci/);
+  assert.strictEqual(t('node --experimental-vm-modules node_modules/jest/bin/jest.js').cmd, 'node --experimental-vm-modules node_modules/jest/bin/jest.js --ci --passWithNoTests --findRelatedTests "src/a.ts"');
+  assert.strictEqual(t('vitest run --config vitest.unit.ts --project unit').cmd, 'npx --no-install vitest related --run --passWithNoTests --config vitest.unit.ts --project unit "src/a.ts"');
+  const comp = t('npm run build && jest');
+  assert.strictEqual(comp.cmd, 'npm test', 'script compuesto: se corre tal cual');
+  assert.strictEqual(comp.scoped, false);
+});
+
+test('una falla previa no se atribuye al cambio solo porque la salida nombra el archivo', async () => {
+  const dir = project({ 'package.json': JSON.stringify({ scripts: { test: 'node t.js' } }), 'src/a.js': 'x\n',
+    't.js': "console.log('PASS src/a.js');\nconsole.log('FAIL src/otro.js');\nconsole.error('Error: algo en src/otro.js:3');\nprocess.exit(1);\n" });
+  const r = await runSensors(dir, ['src/a.js'], cfg({ alTerminar: ['tests'], obligatorios: ['tests'] }));
+  const t = r.results.find(x => x.nombre === 'tests');
+  assert.strictEqual(t.estado, 'no_verificado', JSON.stringify(t));
+  assert.match(t.motivo, /archivos no modificados/);
+});
+
+test('falta el navegador o un paquete de entorno: no verificado, no fallido', async () => {
+  const dir = project({ 'package.json': JSON.stringify({ scripts: { test: 'node t.js' } }), 'src/a.js': '',
+    't.js': "console.error(\"Error: Cannot find package '@vitest/browser-playwright' imported from src/a.js\");\nprocess.exit(1);\n" });
+  const r = await runSensors(dir, ['src/a.js'], cfg({ alTerminar: ['tests'] }));
+  assert.strictEqual(r.results[0].estado, 'no_verificado');
+  assert.match(r.results[0].motivo, /herramienta no instalada/);
+});
