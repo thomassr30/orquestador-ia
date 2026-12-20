@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { project, tmp, REPO } = require('./helpers');
+const { project, tmp, REPO, memFile } = require('./helpers');
 process.env.SDD_HOME = tmp('sdd-home-');
 const core = require('../src/core');
 const S = require('../src/state');
@@ -86,7 +86,8 @@ test('flujo: al terminar no verifica ni exige nada, y no escribe sesion.md en el
   await E(on, 'post', edit('a.js'));
   assert.ok((await E(on, 'stop', { lastMessage: 'Listo.' })).block, 'encendido: el test que falla bloquea el fin del turno');
   assert.strictEqual(corridas(on), 1, 'encendido: el sensor corrió');
-  assert.ok(fs.existsSync(path.join(on, '.sdd/memoria/sesion.md')), 'encendido: se guarda el contexto de la sesión en el repo');
+  assert.ok(fs.existsSync(memFile(process.env.SDD_HOME, on, 'sesion.md')), 'encendido: se guarda el contexto de la sesión, fuera del repo');
+  assert.ok(!fs.existsSync(path.join(on, '.sdd/memoria')), 'encendido: nada de memoria dentro del repo');
   const off = conCfg();
   Ap.apagar(off, 'flujo');
   await E(off, 'post', edit('a.js'));
@@ -94,6 +95,7 @@ test('flujo: al terminar no verifica ni exige nada, y no escribe sesion.md en el
   assert.ok(!r || (!r.block && !r.notice), 'sin bloqueo ni aviso de «no verificado»');
   assert.strictEqual(corridas(off), 0, 'no se corrió ningún sensor');
   assert.ok(!fs.existsSync(path.join(off, '.sdd/memoria/sesion.md')), 'no se escribe en el repo mientras está apagado');
+  assert.ok(!fs.existsSync(memFile(process.env.SDD_HOME, off, 'sesion.md')), 'ni en la memoria externa');
 });
 
 test('flujo: la IA recibe el aviso al iniciar la sesión y, si ya estaba abierta, una sola vez en el siguiente mensaje', async () => {

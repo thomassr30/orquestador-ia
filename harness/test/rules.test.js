@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { project, tmp, REPO } = require('./helpers');
+const { project, tmp, REPO, memFile } = require('./helpers');
 
 const SDD_HOME = tmp('sdd-home-');
 const env = { ...process.env, SDD_HOME };
@@ -41,7 +41,7 @@ test('el pedido en curso queda en la memoria para retomar tras /clear', () => {
   hook('claude', 'UserPromptSubmit', { ...base, prompt: 'sí' });
   hook('claude', 'PostToolUse', { ...base, tool_name: 'Write', tool_input: { file_path: path.join(dir, 'src/a.js') } });
   hook('claude', 'Stop', { ...base, last_assistant_message: 'Listo.' });
-  const ses = fs.readFileSync(path.join(dir, '.sdd/memoria/sesion.md'), 'utf8');
+  const ses = fs.readFileSync(memFile(SDD_HOME, dir, 'sesion.md'), 'utf8');
   assert.match(ses, /Pedido en curso: agrega la base de íconos lucide y los tooltips del panel/);
 });
 test('apagar y encender el harness son del usuario: ningún permiso nativo los preaprueba, y los de Claude, Codex y OpenCode preguntan', () => {

@@ -1,5 +1,5 @@
 'use strict';
-// Memoria del proyecto (.sdd/memoria/): bloque de contexto para inyectar al iniciar o tras compactar,
+// Memoria del proyecto (fuera del repo, ver memdir.js): bloque de contexto para inyectar al iniciar o tras compactar,
 // y checkpoint determinista de la sesión (bloque automático en sesion.md) para retomar sin pérdida.
 // Aislada por proyecto: solo se lee la memoria del repositorio actual (y la del workspace multi-repo
 // únicamente si ese workspace lista este repositorio).
@@ -9,6 +9,7 @@ const { fwd } = require('./paths');
 const { redact } = require('./secrets');
 const { ETIQUETA, SIMBOLO, idControl, verificado } = require('./resultado');
 const SP = require('./skills-proyecto');
+const MD = require('./memdir');
 
 const MAX_CHARS = 9000; // los hooks de contexto admiten ~10.000 caracteres
 const MAX_LINES = { 'MEMORIA.md': 80, 'sesion.md': 60 };
@@ -24,7 +25,7 @@ function readCapped(file, maxLines) {
 }
 
 function memoryBlock(dir, label) {
-  const mem = path.join(dir, '.sdd', 'memoria');
+  const mem = MD.dir(dir);
   if (!fs.existsSync(mem)) return '';
   const parts = [];
   const idx = readCapped(path.join(mem, 'MEMORIA.md'), MAX_LINES['MEMORIA.md']);
@@ -38,9 +39,9 @@ function memoryBlock(dir, label) {
   const tdir = path.join(mem, 'temas');
   if (fs.existsSync(tdir)) {
     const temas = fs.readdirSync(tdir).filter(f => f.endsWith('.md'));
-    if (temas.length) parts.push(`Temas disponibles (leer solo si aplican): ${temas.map(t => `.sdd/memoria/temas/${t}`).join(', ')}`);
+    if (temas.length) parts.push(`Temas disponibles (leer solo si aplican): ${temas.map(t => `${fwd(mem)}/temas/${t}`).join(', ')}`);
   }
-  return parts.length ? `### ${label}\n${parts.join('\n\n')}` : '';
+  return parts.length ? `### ${label}\nCarpeta de esta memoria (fuera del repositorio; edítala ahí, nunca en .sdd/memoria): ${fwd(mem)}\n${parts.join('\n\n')}` : '';
 }
 
 /** Skills que trae el proyecto (nombre y ruta). Informativo: si algo falla, el contexto sigue sin ellas. */
@@ -68,9 +69,10 @@ function workspaceBlock(root) {
 
 /** Índice de la memoria de un proyecto del espacio (para cargarla cuando se trabaja en él). */
 function projectMemoryBlock(dir, name) {
-  const idx = readCapped(path.join(dir, '.sdd', 'memoria', 'MEMORIA.md'), 40);
+  const mem = MD.dir(dir);
+  const idx = readCapped(path.join(mem, 'MEMORIA.md'), 40);
   if (!idx) return '';
-  return `### Memoria del proyecto ${name || path.basename(dir)} (\`${fwd(dir)}\`)\nSolo aplica a ese proyecto. Más detalle: ${fwd(path.join(dir, '.sdd', 'memoria'))}/sesion.md y temas/.\n${idx}`.slice(0, 3000);
+  return `### Memoria del proyecto ${name || path.basename(dir)} (\`${fwd(dir)}\`)\nSolo aplica a ese proyecto. Más detalle: ${fwd(mem)}/sesion.md y temas/.\n${idx}`.slice(0, 3000);
 }
 
 /**
@@ -96,7 +98,7 @@ function contextBlock(root, { source, mapa = '', espacio = null, proyectos = [],
   // El mapa va primero (es lo que evita "perder la onda" en carpetas con varios proyectos); las skills del proyecto
   // (con su propio tope) van antes de la memoria, que se recorta antes que ellas
   let out = [header, mapa, skills, own, ws, extra].filter(Boolean).join('\n\n');
-  if (out.length > MAX_CHARS) out = `${out.slice(0, MAX_CHARS)}\n[… memoria recortada en ${MAX_CHARS} caracteres: lee .sdd/memoria/MEMORIA.md y sesion.md si necesitas más, y avísale al usuario que conviene acortarlos (lo terminado va a historial.md)]`;
+  if (out.length > MAX_CHARS) out = `${out.slice(0, MAX_CHARS)}\n[… memoria recortada en ${MAX_CHARS} caracteres: lee MEMORIA.md y sesion.md (${fwd(MD.dir(root))}) si necesitas más, y avísale al usuario que conviene acortarlos (lo terminado va a historial.md)]`;
   return out;
 }
 
@@ -106,7 +108,7 @@ function contextBlock(root, { source, mapa = '', espacio = null, proyectos = [],
  * de que el agente reciba contexto viejo y se ponga a releer el proyecto completo.
  */
 function contextStats(root) {
-  const mem = path.join(root, '.sdd', 'memoria');
+  const mem = MD.dir(root);
   const archivos = Object.entries(MAX_LINES).map(([nombre, max]) => {
     let lineas;
     try { lineas = fs.readFileSync(path.join(mem, nombre), 'utf8').split(/\r?\n/).length; } catch { return null; }
@@ -121,7 +123,7 @@ const GATE_LABEL = { inicial: 'sin cambio en curso', requerido: 'pedido de cambi
 
 /** Escribe el bloque automático de sesion.md (crea la memoria mínima si no existe). */
 function checkpoint(root, state, host) {
-  const mem = path.join(root, '.sdd', 'memoria');
+  const mem = MD.dir(root);
   const file = path.join(mem, 'sesion.md');
   const files = state.cambios.filter(f => !f.startsWith('.sdd/'));
   const shown = files.slice(-15);
@@ -150,13 +152,13 @@ function checkpoint(root, state, host) {
     lines.splice(at, 0, ...block.split('\n'));
     text = lines.join(eol);
   }
-  fs.mkdirSync(mem, { recursive: true });
+  MD.ensure(root);
   fs.writeFileSync(file, text);
 }
 
 /** ¿sesion.md tiene el bloque automático? (el agente pudo reescribir el archivo completo) */
 function hasAutoBlock(root) {
-  try { return fs.readFileSync(path.join(root, '.sdd', 'memoria', 'sesion.md'), 'utf8').includes(AUTO_START); } catch { return false; }
+  try { return fs.readFileSync(path.join(MD.dir(root), 'sesion.md'), 'utf8').includes(AUTO_START); } catch { return false; }
 }
 
 module.exports = { contextBlock, contextStats, projectMemoryBlock, checkpoint, hasAutoBlock, MAX_CHARS, MAX_LINES, AUTO_START, AUTO_END };

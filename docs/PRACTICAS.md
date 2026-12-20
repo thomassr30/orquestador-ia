@@ -17,7 +17,7 @@ Cada fila es una práctica publicada por equipos que construyen agentes en produ
 | **Sub-agentes devuelven resúmenes (1.000–2.000 tokens) y referencias**, no contenido | Anthropic | Reglas comunes de los 22 agentes; plantilla de delegación |
 | **Recortar salidas de herramientas** (observation masking: −50 % de costo sin bajar la tasa de éxito) | JetBrains Research, *The Complexity Trap* | `harness/src/output.js` + `bin/sdd-salida.js` |
 | **Compresión restaurable**: sacar el contenido del contexto pero dejar cómo recuperarlo | Manus | La salida completa queda en un archivo temporal con su ruta |
-| **Notas fuera del contexto** (NOTES.md / to-do) y compactación con instrucciones | Anthropic; Manus (recitación) | `.sdd/memoria/`, bloque automático en `sesion.md`, *Compact Instructions* |
+| **Notas fuera del contexto** (NOTES.md / to-do) y compactación con instrucciones | Anthropic; Manus (recitación) | memoria del proyecto (fuera del repo), bloque automático en `sesion.md`, *Compact Instructions* |
 | **Instrucciones estables para aprovechar la caché** (sin marcas de tiempo al inicio) | Manus (KV-cache) | Reglas globales fijas; el contexto variable va al final (en el mensaje) |
 | **Mantener los errores a la vista** para que el modelo se corrija | Manus | Los bloqueos y fallas de sensores se devuelven a la IA con su motivo |
 | **El agente no modifica sus propias protecciones** | Práctica de seguridad general | `policy.js` → configuración protegida, también por comandos con destino reconocible; estado fuera del proyecto; decisiones solo del usuario (aprobar, excepciones, aceptar) |

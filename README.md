@@ -94,7 +94,7 @@ Para algo trivial no hace falta plan: `cambia el título a "Clientes", directo`.
 | **Verificación al terminar** | Lint, tipos, tests y reglas propias sobre lo que cambió, también por comandos de shell. Cada control queda aprobado, fallido o **no verificado**; lo que no corrió nunca cuenta como aprobado. Node/TS, Angular y Go automáticos; plantillas para Android, iOS y SCSS. |
 | **Trabajo verificable** | Plan con requisitos, criterios y tareas guardado fuera del repo. Una tarea se da por hecha solo con evidencia del harness sobre el contenido actual; la aceptación funcional la marcas tú. |
 | **Aprobaciones exactas** | En las herramientas que confirman en el chat, cada «sí» vale para esa acción exacta, una vez y por 30 minutos. |
-| **Memoria por proyecto** | `.sdd/memoria/` se carga al iniciar y, según la herramienta, tras compactar. Cada proyecto tiene la suya; no mezclarlas es una regla para la IA (ver [Memoria](#memoria-del-proyecto)). |
+| **Memoria por proyecto** | `~/.sdd-orquestador/proyectos/<id>/memoria/` (fuera del repo) se carga al iniciar y, según la herramienta, tras compactar. Cada proyecto tiene la suya; no mezclarlas es una regla para la IA (ver [Memoria](#memoria-del-proyecto)). |
 | **Varios proyectos a la vez** | En una carpeta con varios proyectos o un workspace de VS Code: mapa de todos los proyectos para que la IA busque en todos, y memoria, reglas, sensores y deshacer de cada uno. |
 | **Ahorro de tokens** | Esfuerzo según el tamaño del pedido, tope de sub-agentes, salidas de tests compactadas y reportes cortos. |
 | **Especialistas** | 1 orquestador, 22 sub-agentes, 105 skills (backend, frontend, mobile, bases de datos, DevOps, testing, diseño) y 19 comandos. |
@@ -181,10 +181,12 @@ El instalador detecta qué herramientas tienes y configura cada una. Antes de to
 - **Cursor**: pega `core/rules/global.md` en *Settings → Rules → User Rules*. Los hooks sí se instalan solos.
 - **Gemini CLI**: puede avisarte la primera vez que encuentre hooks nuevos. Es esperado.
 
+**Comando corto `sdd`:** el instalador registra `sdd` con `npm install -g` (en Windows crea `sdd.cmd`), así que en Windows, macOS y Linux `sdd <subcomando>` equivale a `node "$HOME/.sdd-orquestador/bin/sdd-harness.js" <subcomando>`. Los ejemplos de este README usan la forma larga, que sigue funcionando. Si npm no puede instalar global (permisos u otro comando `sdd`), el instalador lo avisa; `--no-cli` lo omite.
+
 **Comprueba que quedó activo:**
 
 ```bash
-node "$HOME/.sdd-orquestador/bin/sdd-harness.js" doctor
+sdd doctor
 ```
 
 Por cada herramienta muestra hasta qué nivel llega la evidencia:
@@ -251,7 +253,7 @@ Dicho eso, tres cosas valen la pena una vez por proyecto.
 node "$HOME/.sdd-orquestador/bin/sdd-memory.js" init   # o /sdd-memory init desde el chat
 ```
 
-Crea `.sdd/memoria/` con `MEMORIA.md`, `decisiones.md`, `pendientes.md`, `historial.md` y `temas/`. Después pídele a la IA que llene `MEMORIA.md` con el stack, los módulos y las convenciones: eso es lo que recibe al iniciar cada sesión. Conviene versionar la memoria para compartirla con el equipo; `sesion.md` es volátil y puedes ignorarlo en git.
+Crea la memoria del proyecto en `~/.sdd-orquestador/proyectos/<id>/memoria/` (fuera del repositorio; `sdd-memory.js ruta` muestra la carpeta) con `MEMORIA.md`, `decisiones.md`, `pendientes.md`, `historial.md` y `temas/`. Después pídele a la IA que llene `MEMORIA.md` con el stack, los módulos y las convenciones: eso es lo que recibe al iniciar cada sesión. La memoria es local de cada persona: no se versiona ni se comparte por git.
 
 **2. Comprobar qué detecta el harness**, desde la carpeta del proyecto:
 
@@ -331,7 +333,7 @@ muéstrame cómo se ve /clientes en móvil          → [SDD] Flujo: browser
 | **Prototipo** visual antes de implementar | `/sdd-prototype <pantalla o flujo>` | Solo el prototipo |
 | **Dependencias**: auditar y actualizar por lotes | `/sdd-deps [objetivo]` | ✅ lotes aprobados |
 | **Verificar un despliegue** (pods, logs, config, smoke) | `/sdd-deploy-check <servicio> <entorno>` | ❌ |
-| **Memoria** del proyecto: ver, guardar, compactar, olvidar | `/sdd-memory [acción]` | Solo `.sdd/memoria/` |
+| **Memoria** del proyecto: ver, guardar, compactar, olvidar | `/sdd-memory [acción]` | Solo la memoria del proyecto (`~/.sdd-orquestador/proyectos/<id>/memoria/`) |
 | **Retomar** algo a medias / ver el **estado** | `/sdd-continue` · `/sdd-status` | — |
 | **Mejorar el orquestador** con evidencia | `/sdd-improve` | Solo con tu aprobación |
 
@@ -523,7 +525,7 @@ Detalles del modo `--alcance=proyecto`:
 - Registra **solo** lo que pides con `--mcp`. Los servidores de siempre (`playwright`, `context7`, `chrome-devtools`) ya están a nivel de usuario y duplicarlos en el repositorio solo sumaría herramientas al contexto.
 - Escribe en el archivo de MCP **por proyecto** de cada herramienta: `.mcp.json` en Claude Code (el que se usa por defecto), y con `--targets=cursor,copilot,opencode,gemini` en las demás. Codex no admite MCP por proyecto: solo globales.
 - Ese archivo queda **dentro del repositorio**, así que si haces commit lo comparten tus compañeros. Si no quieres eso, agrégalo al `.gitignore`.
-- Anota la organización en la memoria del proyecto (`.sdd/memoria`), que es lo que pide la skill `tracker-azure-boards`, junto con el proyecto, el equipo, el area path y el proceso (Agile, Scrum o CMMI), porque de eso dependen los estados válidos de un work item.
+- Anota la organización en la memoria del proyecto (`sdd-memory.js ruta` muestra dónde está), que es lo que pide la skill `tracker-azure-boards`, junto con el proyecto, el equipo, el area path y el proceso (Agile, Scrum o CMMI), porque de eso dependen los estados válidos de un work item.
 
 #### Qué puede y qué no puede hacer en Azure
 
@@ -596,6 +598,8 @@ Cuando corre la suite completa, un test que ya fallaba antes de tu cambio **no s
 node "$HOME/.sdd-orquestador/bin/sdd-harness.js" puntos                 # lista los puntos (el 1 es el más reciente)
 node "$HOME/.sdd-orquestador/bin/sdd-harness.js" deshacer               # muestra qué volvería atrás
 node "$HOME/.sdd-orquestador/bin/sdd-harness.js" deshacer --confirmar   # lo aplica (deshacer otra vez retrocede otro turno)
+sdd deshacer --tarea T-01                     # solo lo que hizo la IA en los archivos de esa tarea
+sdd deshacer --solo src/a.js,docs/          # solo lo de la IA en esas rutas
 ```
 
 Antes de aplicar se intenta guardar el estado actual para poder rehacer: si se guardó, el comando muestra `Para rehacer: sdd-harness.js deshacer <id> --confirmar`; si no se pudo guardar, no hay rehacer. En el chat puedes pedir *"deshaz lo último"*: la IA te muestra la vista previa y `deshacer --confirmar` pide tu confirmación.
@@ -917,9 +921,9 @@ Las skills de un repositorio viven en el repositorio. Pero cuando un equipo quie
 
 ```bash
 cd C:/dev/mi-proyecto
-node "$HOME/.sdd-orquestador/bin/sdd-harness.js" perfil                                  # perfiles disponibles y el aplicado aquí
-node "$HOME/.sdd-orquestador/bin/sdd-harness.js" perfil aplicar <nombre>                 # vista previa: qué crea, reemplaza o deja obsoleto
-node "$HOME/.sdd-orquestador/bin/sdd-harness.js" perfil aplicar <nombre> --confirmar     # lo aplica
+sdd perfil                                  # perfiles disponibles y el aplicado aquí
+sdd perfil aplicar <nombre>                 # vista previa y, en tu terminal, pregunta «¿Aplicar? (s/N)»
+sdd perfil aplicar <nombre> --confirmar     # lo aplica sin preguntar (es lo que debe usar la IA, y requiere tu confirmación)
 ```
 
 | Archivo del perfil | Qué es |
@@ -963,7 +967,7 @@ Dos cosas a tener en cuenta:
 
 - **El estado del harness ya queda separado por worktree**, porque se guarda según la ruta del proyecto: cada carpeta tiene su propio GATE, sus sensores y sus puntos de restauración.
 - **Editar en un worktree desde la ventana del principal no pide confirmación**: los worktrees del mismo repositorio (y de los repos declarados en el espacio de trabajo) cuentan como parte del proyecto, con las mismas protecciones (`.git`, secretos, configuración). Una carpeta hermana que no es worktree sigue siendo «fuera del proyecto». Los sensores de fin de turno revisan solo las carpetas del espacio: para que verifiquen el worktree, abre la herramienta en él.
-- **La memoria (`.sdd/memoria`) vive dentro del repositorio**, así que la carpeta nueva nace con la de la rama base y cada rama tendrá su versión hasta el merge. `sesion.md` es volátil y conviene ignorarlo en git para que no choque; `worktree nuevo` te lo avisa si está versionado.
+- **La memoria vive fuera del repositorio**, una por carpeta: un worktree nuevo empieza con memoria propia (vacía). Si el proyecto todavía tiene una `.sdd/memoria` antigua versionada, `worktree nuevo` te lo avisa.
 
 **La IA te lo propone, no lo hace por su cuenta.** Crear, mezclar y quitar piden tu confirmación cuando los pide la IA, igual que el `git` equivalente, y el harness le exige anunciarlo antes en una o dos líneas: qué va a hacer y por qué ahora. Algo así:
 
@@ -973,7 +977,9 @@ Lo mismo vale para `deshacer --confirmar` y `workspace --aplicar`: el harness no
 
 ## Memoria del proyecto
 
-Cada proyecto guarda su memoria en `.sdd/memoria/`. Conviene versionarla para compartirla con el equipo; `sesion.md` es volátil y puedes ignorarlo en git.
+Cada proyecto guarda su memoria fuera del repositorio, en `~/.sdd-orquestador/proyectos/<id>/memoria/` (el id sale de la ruta del proyecto; `node "$HOME/.sdd-orquestador/bin/sdd-memory.js" ruta` la muestra). Así el harness no deja archivos en tus repos. La memoria es local de cada persona y no se versiona.
+
+**Si el proyecto tenía `.sdd/memoria/`** (versiones anteriores): la primera vez que el harness la necesita, la copia a la carpeta nueva. El original no se borra; desde entonces no se lee ni se escribe, y la IA ya no puede escribir ahí. Bórralo tú cuando quieras.
 
 | Archivo | Se lee | Contiene |
 |---|---|---|
@@ -1007,7 +1013,7 @@ TÚ → tu IA (Claude Code, Codex, Copilot, Cursor, Gemini CLI, OpenCode)
        │    ├─ ⏸ GATE:    tu aprobación (el harness bloquea ediciones hasta tu "sí")
        │    ├─ Construir: implementers (backend, frontend, db, mobile) ∥ sdd-test-writer
        │    ├─ Verificar: sdd-verifier ∥ sdd-ui-reviewer (+ sensores del harness)
-       │    └─ Cerrar:    sdd-memory-curator → .sdd/memoria
+       │    └─ Cerrar:    sdd-memory-curator → memoria del proyecto
        └─ HARNESS (hooks): permisos · GATE · aprobaciones · verificación · trabajo · memoria · presupuesto · eventos
 ```
 
@@ -1092,7 +1098,7 @@ Sí. Con `"gate": "nunca"` y `"alTerminar": []` en el `.sdd/harness.json` de un 
 No. Garantiza que lo que informa como verificado corrió y pasó sobre el contenido actual (o tiene una excepción que autorizaste), y que lo omitido no se presenta como aprobado. Si el requerimiento se cumple lo decide la aceptación funcional, que marcas tú.
 
 **¿Funciona si mi equipo usa herramientas distintas?**
-Sí. Cada persona lo instala en la suya; la memoria del proyecto (`.sdd/memoria/`) es la misma para todos.
+Sí. Cada persona lo instala en la suya. La memoria del proyecto es local de cada persona (fuera del repo): lo que el equipo deba compartir va en la documentación del repositorio.
 
 ## Migración a 3.1.0
 

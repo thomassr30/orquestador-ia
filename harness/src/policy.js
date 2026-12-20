@@ -8,6 +8,7 @@ const R = require('./rules');
 const { findAttribution } = require('./attribution');
 const { HOME, SDD_HOME } = require('./paths');
 const { isInside, relPosix } = require('./util');
+const MD = require('./memdir');
 
 /** Divide un comando compuesto en segmentos (&&, ||, ;, |, &, saltos de línea), respetando comillas. */
 function splitSegments(cmd) {
@@ -58,6 +59,11 @@ function normalizeSegment(seg) {
   const rawExe = tokens[0];
   let exe = /^\.\//.test(rawExe) ? rawExe : rawExe.split(/[\\/]/).pop();
   exe = exe.replace(/\.(exe|cmd|bat|ps1|com)$/i, '');
+  // «sdd …» es el comando corto del harness: se evalúa exactamente como «node <SDD_HOME>/bin/sdd-harness.js …»
+  if (exe.toLowerCase() === 'sdd') {
+    const t = ['node', `${String(SDD_HOME).replace(/\\/g, '/')}/bin/sdd-harness.js`, ...tokens.slice(1)];
+    return { norm: t.join(' ').replace(/\\/g, '/').toLowerCase().trim(), tokens: t };
+  }
   if (/^(\.\/)?gradlew$/i.test(exe) && /\.bat$/i.test(rawExe)) exe = 'gradlew.bat';
   let rest = tokens.slice(1);
   if (exe.toLowerCase() === 'git') {
@@ -121,7 +127,13 @@ const ANUNCIA = 'Antes del sí, dile en una o dos líneas qué vas a hacer y por
 
 // Scripts propios del orquestador (estado, memoria, diagnóstico): siempre permitidos, también antes del GATE.
 const OWN_SCRIPT = /(^|\/)\.sdd-orquestador\/bin\/(sdd-harness|sdd-status|sdd-memory|sdd-context|sdd-workspace|sdd-improve|to-md|new-change|sdd-state)\.js$/;
-const ownScript = tokens => (tokens[0] || '').toLowerCase() === 'node' && OWN_SCRIPT.test(String(tokens[1] || '').replace(/\\/g, '/').toLowerCase());
+// También con un SDD_HOME propio (otra carpeta que ~/.sdd-orquestador)
+const OWN_HOME = `${String(SDD_HOME).replace(/\\/g, '/').toLowerCase()}/bin/`;
+const ownScript = tokens => {
+  if ((tokens[0] || '').toLowerCase() !== 'node') return false;
+  const f = String(tokens[1] || '').replace(/\\/g, '/').toLowerCase();
+  return OWN_SCRIPT.test(f) || (f.startsWith(OWN_HOME) && /^(sdd-harness|sdd-status|sdd-memory|sdd-context|sdd-workspace|sdd-improve|to-md|new-change|sdd-state)\.js$/.test(f.slice(OWN_HOME.length)));
+};
 // Decisiones que solo toma el usuario (desde su terminal o en el chat): aprobar el plan, autorizar excepciones,
 // aceptar el trabajo. El agente no puede ejecutarlas por él.
 const approvesGate = tokens => {
@@ -138,6 +150,47 @@ function readOnlyVariant(norm, tokens) {
   return false;
 }
 
+/**
+ * Comandos que ejecutan OTRO comando (xargs, find -exec) o el texto que reciben (… | sh): se clasifica lo que de
+ * verdad se ejecuta. Antes «ls | xargs rm» o «find . -delete» quedaban como «no reconocido» y no como borrado.
+ * Devuelve null si el segmento no es de este tipo.
+ */
+const XARGS_WITH_VALUE = /^-(?:I|L|n|P|s|d|E|a|i)$/;
+const STOP_EXEC = new Set([';', '\\;', '+']);
+function indirectCommand(tokens, extra) {
+  const exe = String(tokens[0] || '').toLowerCase();
+  const sub = inner => {
+    if (!inner.length) return null;
+    const r = classifyCommand(inner.join(' '), extra);
+    return r.decision === 'allow' ? { decision: 'allow' } : { ...r, gitRule: false };
+  };
+  if (exe === 'xargs') {
+    let i = 1;
+    while (i < tokens.length && /^-/.test(tokens[i])) i += XARGS_WITH_VALUE.test(tokens[i]) ? 2 : 1;
+    return sub(tokens.slice(i)) || { decision: 'allow' }; // xargs sin comando = echo
+  }
+  if (exe === 'find') {
+    if (tokens.some(t => /^-delete$/i.test(t))) return { decision: 'ask', critical: true, reason: 'borra archivos o datos (find -delete; decisión crítica)' };
+    let worst = null; let exec = false;
+    for (let i = 1; i < tokens.length; i++) {
+      if (!/^-(?:exec|execdir|ok|okdir)$/i.test(tokens[i])) continue;
+      exec = true;
+      let j = i + 1;
+      while (j < tokens.length && !STOP_EXEC.has(tokens[j])) j++;
+      const r = sub(tokens.slice(i + 1, j).filter(t => t !== '{}'));
+      if (r && r.decision !== 'allow' && (!worst || rank(r) > rank(worst))) worst = r;
+      i = j;
+    }
+    return worst || (exec ? { decision: 'allow' } : null);
+  }
+  // «… | sh»: el texto que llega por la tubería se ejecuta como comandos, sin que nadie lo haya visto
+  if (/^(?:sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd)$/.test(exe) && (tokens.length === 1 || /^(?:-s|-|-i)$/.test(tokens[1] || ''))) {
+    return { decision: 'ask', critical: true, reason: 'ejecuta como comandos el texto que recibe (por ejemplo «… | sh»): muéstrale al usuario qué se ejecutará (decisión crítica)' };
+  }
+  return null;
+}
+const rank = r => (r.decision === 'deny' ? 3 : r.decision === 'ask' && r.critical ? 2 : r.decision === 'ask' ? 1 : 0);
+
 function classifySegment(seg, extra) {
   const n = normalizeSegment(seg);
   if (n.inner) {
@@ -147,6 +200,8 @@ function classifySegment(seg, extra) {
   }
   const norm = n.norm;
   if (!norm) return { decision: 'allow' };
+  const indirect = indirectCommand(n.tokens, extra);
+  if (indirect) return indirect;
   if (matchesAny(norm, extra.deny)) return { decision: 'deny', reason: `bloqueado por configuración: "${norm}"` };
   if (/sdd-salida\.js$/i.test(String(n.tokens[1] || ''))) {
     // Comando envuelto por el compactador de salidas: se evalúa el comando real
@@ -251,6 +306,9 @@ function segmentMayWrite(seg, extra) {
   const xi = toks.findIndex(t => t === 'xargs' || t === '-exec' || t === '-execdir' || t === '-ok');
   if (xi >= 0 && toks.slice(xi + 1).some(t => WRITE_TOOLS.has(t) || INTERPRETERS.has(t) || /^(sed|perl|rm|del)$/.test(t))) return true;
   const exe = toks[0].replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat)$/, '');
+  if (exe === 'find' && toks.includes('-delete')) return true;
+  // «… | sh»: ejecuta texto como comandos (puede escribir cualquier cosa)
+  if (/^(?:sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd)$/.test(exe) && (toks.length === 1 || /^(?:-s|-|-i)$/.test(toks[1] || ''))) return true;
   // Linters y tests que corrigen o reescriben archivos (eslint --fix, prettier --write, jest -u…)
   if (toks.some(t => /^(--fix|--write|-w|--fix-type|-u|--updatesnapshot|--update-snapshots?|--update)$/.test(t))) return true;
   if (matchesAny(n.norm, R.SAFE_COMMANDS) || readOnlyVariant(n.norm, n.tokens) || ownScript(n.tokens)) return false;
@@ -535,6 +593,13 @@ class Policy {
     const worktree = !inside && this.worktrees().find(d => isInside(d, abs));
     if (worktree) inside = true;
     if (this.isSecret(abs)) return { decision: 'deny', abs, rel, inside, reason: `archivo con secretos (${path.basename(abs)}): no se lee ni se escribe` };
+    // Memoria de los proyectos (~/.sdd-orquestador/proyectos/<id>/memoria/): la del agente, fuera del repo. Se lee y
+    // se escribe sin preguntar, sin secretos (lo revisa quien recibe memoriaAgente).
+    if (MD.isMemoryPath(abs)) return { decision: 'allow', abs, rel, inside, memoriaAgente: true };
+    // La memoria ya no va en el repositorio: una escritura en .sdd/memoria se redirige a su carpeta.
+    if (mode === 'write' && inside && /(^|\/)\.sdd\/memoria(\/|$)/.test(rel)) {
+      return { decision: 'deny', abs, rel, inside, reason: `la memoria del proyecto ya no se guarda en el repositorio: escríbela en ${MD.dir(abs.split(/[\\/]\.sdd[\\/]memoria(?:[\\/]|$)/)[0]).replace(/\\/g, '/')}` };
+    }
     if (mode === 'read') return { decision: inside ? 'allow' : 'ask', abs, rel, inside, reason: inside ? undefined : 'lectura fuera del proyecto' };
     if (isInside(this.stateDir, abs)) return { decision: 'deny', abs, rel, inside, reason: 'el estado del harness solo lo modifica el propio harness' };
     // Memoria automática de Claude Code (~/.claude/projects/<proyecto>/memory/): notas del propio agente, no su

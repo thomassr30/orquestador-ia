@@ -19,6 +19,7 @@
 //   node sdd-harness.js workspace [ruta] [--aplicar]   proyectos del espacio de trabajo; con --aplicar da acceso a las carpetas extra (Claude Code, Codex)
 //   node sdd-harness.js puntos            puntos de restauración del proyecto actual (uno antes de cada turno que modificó archivos)
 //   node sdd-harness.js deshacer [n|id] [--confirmar]   muestra qué volvería atrás; con --confirmar deja los archivos como en ese punto
+//   node sdd-harness.js deshacer --tarea T-01 | --solo a,b [--confirmar]   quita solo lo que hizo la IA en esos archivos; conserva lo manual
 //   node sdd-harness.js excepcion [control…] --motivo "por qué"   (tú, desde tu terminal) acepta controles fallidos o sin verificar
 //                                                                  de la última verificación; vale solo para ese contenido
 //   node sdd-harness.js linea-base [ruta]  toma la línea base de errores sobre el último commit (sin cambios de código)
@@ -45,7 +46,7 @@ const { HOME, SDD_HOME, fwd } = require(path.join(SRC, 'paths'));
 const argv = process.argv.slice(2);
 // Opciones con valor: --motivo "x", --json '{…}', --archivo ruta, --responsable nombre (también --opcion=valor)
 // --json lleva valor solo en «trabajo plan --json '{…}'»; en doctor es una bandera (salida para máquinas)
-const VALUED = ['--motivo', '--archivo', '--responsable', '--explicar', '--sesion', '--para', '--donde', '--tarea', '--respuesta', '--desde', '--ruta', '--sin-base', '--usuario', ...(argv[0] === 'trabajo' ? ['--json'] : [])];
+const VALUED = ['--motivo', '--archivo', '--responsable', '--explicar', '--sesion', '--para', '--donde', '--tarea', '--respuesta', '--desde', '--ruta', '--sin-base', '--usuario', '--solo', '--trabajo', ...(argv[0] === 'trabajo' ? ['--json'] : [])];
 const opt = name => { const i = argv.indexOf(name); if (i >= 0) return argv[i + 1]; const eq = argv.find(a => a.startsWith(`${name}=`)); return eq ? eq.slice(name.length + 1) : undefined; };
 const motivo = opt('--motivo') || '';
 const positional = argv.filter((a, i) => !a.startsWith('--') && !VALUED.includes(argv[i - 1]));
@@ -61,7 +62,9 @@ const spaceLine = () => {
 };
 const GATE = { inicial: 'sin cambio en curso', requerido: 'pedido de cambio: plan sin presentar (ediciones bloqueadas)', pendiente: 'plan presentado: esperando tu aprobación (ediciones bloqueadas)', aprobado: 'plan aprobado: puede implementar', libre: 'pedido directo (sin plan)' };
 
-const BIN = `node "${fwd(path.join(SDD_HOME, 'bin', 'sdd-harness.js'))}"`;
+// Con el comando corto instalado (cli/sdd.js, ver install.js) los mensajes muestran «sdd …»
+const CLI = (() => { try { return !!JSON.parse(fs.readFileSync(path.join(SDD_HOME, 'manifest.json'), 'utf8')).cli; } catch { return false; } })();
+const BIN = CLI ? 'sdd' : `node "${fwd(path.join(SDD_HOME, 'bin', 'sdd-harness.js'))}"`;
 /** Línea del interruptor (apagar/encender) para estado y doctor; vacía si el harness está encendido. */
 const lineaApagado = cfg => !cfg.apagado ? '' : `Harness: APAGADO (${cfg.apagado === 'todo' ? 'por completo' : 'flujo: sin GATE ni sensores; siguen git, secretos y permisos'}) · ${cfg.apagadoOrigen === 'local' ? 'interruptor local' : 'clave «apagado» de la configuración'} · para volver: ${BIN} encender`;
 
@@ -96,7 +99,7 @@ function estadoJson() {
     const T = require(path.join(SRC, 'trabajo'));
     const st = T.status(root);
     if (st && st.problema) trabajo = { problema: st.problema };
-    else if (st) trabajo = {
+    else if (st && st.trabajo) trabajo = {
       estado: st.estado,
       tecnico: st.tecnico,
       objetivo: st.trabajo.objetivo || '',
@@ -528,10 +531,24 @@ async function trabajo() {
   const sub = positional[1] || 'estado';
   const id = positional[2];
   const last = S.listSessions(root).find(s => !s.danado) || {};
+  const sel = { sesion: last.sesion, trabajo: opt('--trabajo') };
   const out = r => { if (r && r.tarea) console.log(`${r.tarea.id}: ${T.ETAREA[r.tarea.estado] || r.tarea.estado}${r.tarea.motivo ? ` — ${r.tarea.motivo}` : ''}`); };
   try {
+    if (sub === 'listar') {
+      const all = T.list(root);
+      if (!all.length) { console.log('No hay trabajos registrados en este proyecto.'); return; }
+      for (const e of all) console.log(`${e.id}  ${e.trabajo ? `${(T.ETRABAJO[e.trabajo.estado] || e.trabajo.estado).padEnd(14)} ${e.trabajo.objetivo}` : `no se puede leer (${e.problema})`}${e.sesiones.includes(last.sesion) ? '  ← esta sesión' : e.sesiones.length ? `  (sesión ${e.sesiones.slice(-1)[0]})` : ''}`);
+      return;
+    }
+    if (sub === 'usar') {
+      if (!id) { console.log('Uso: trabajo usar <id>   (ids con «trabajo listar»)'); process.exitCode = 2; return; }
+      const e = T.use(root, id, { sesion: last.sesion });
+      console.log(`Esta sesión trabaja ahora en ${e.id}${e.trabajo ? `: ${e.trabajo.objetivo}` : ''}.`);
+      return;
+    }
     if (sub === 'estado') {
-      const st = T.status(root);
+      const st = T.status(root, sel);
+      if (st && st.sinVinculo) { console.log(`Esta sesión no tiene un trabajo propio. Abiertos de otras conversaciones:\n${st.otros.map(o => `  ${o.id}  ${o.objetivo}`).join('\n')}\nPara continuar uno: «trabajo usar <id>» (o --trabajo <id>).`); process.exitCode = 1; return; }
       if (!st) { console.log('No hay un trabajo registrado en este proyecto. El agente lo registra con «trabajo plan» antes de pedir la aprobación.'); return; }
       if (st.problema) { console.log(`El trabajo guardado no se puede usar: ${st.problema}.`); process.exitCode = 1; return; }
       const t = st.trabajo;
@@ -553,18 +570,18 @@ async function trabajo() {
       const src = opt('--json') || (opt('--archivo') ? fs.readFileSync(path.resolve(opt('--archivo')), 'utf8') : (id === '-' ? fs.readFileSync(0, 'utf8') : ''));
       if (!src) { console.log('Uso: trabajo plan --json \'{"objetivo":…,"requisitos":[…],"tareas":[{"id":…,"titulo":…,"requisitos":[…],"archivos":["src/…"]}]}\' | --archivo plan.json | - (stdin)'); process.exitCode = 2; return; }
       let raw; try { raw = JSON.parse(src); } catch (e) { console.log(`El plan no es JSON válido: ${e.message}`); process.exitCode = 2; return; }
-      const r = T.setPlan(root, raw, { sesion: last.sesion, sinBase: opt('--sin-base') });
+      const r = T.setPlan(root, raw, { ...sel, sinBase: opt('--sin-base') });
       if (!r.ok) { console.log(`Plan rechazado:\n${r.errores.map(e => `  - ${e}`).join('\n')}`); process.exitCode = 2; return; }
       console.log(r.propuesta ? 'El plan aprobado no se modifica: el nuevo quedó como PROPUESTA y se aplicará cuando el usuario lo apruebe (GATE).' : 'Plan registrado. Preséntalo al usuario: su aprobación lo congela.');
       if (opt('--sin-base')) console.log('Quedó registrado que el plan no se apoya en archivos existentes. Díselo al usuario junto al plan: es parte de lo que aprueba.');
       return;
     }
-    if (sub === 'iniciar') { out(T.startTask(root, id, { responsable: opt('--responsable'), tomar: flags.has('--tomar') })); return; }
-    if (sub === 'bloquear') { out(T.blockTask(root, id, motivo)); return; }
-    if (sub === 'decision' || sub === 'decisión') { T.addDecision(root, positional[2], motivo); console.log('Decisión registrada.'); return; }
+    if (sub === 'iniciar') { out(T.startTask(root, id, { responsable: opt('--responsable'), tomar: flags.has('--tomar'), ...sel })); return; }
+    if (sub === 'bloquear') { out(T.blockTask(root, id, motivo, sel)); return; }
+    if (sub === 'decision' || sub === 'decisión') { T.addDecision(root, positional[2], motivo, sel); console.log('Decisión registrada.'); return; }
     if (sub === 'preguntas') {
-      const st = T.status(root);
-      if (!st || st.problema) { console.log(st && st.problema ? `El trabajo guardado no se puede usar: ${st.problema}.` : 'No hay un trabajo registrado en este proyecto.'); process.exitCode = 1; return; }
+      const st = T.status(root, sel);
+      if (!st || st.problema || st.sinVinculo) { console.log(st && st.problema ? `El trabajo guardado no se puede usar: ${st.problema}.` : 'No hay un trabajo registrado en este proyecto.'); process.exitCode = 1; return; }
       const abiertas = st.abiertas || [];
       if (!abiertas.length) console.log('No hay preguntas abiertas.');
       // Listas para copiar: el harness no publica nada en el gestor; eso lo hace el usuario
@@ -578,24 +595,24 @@ async function trabajo() {
       return;
     }
     if (sub === 'preguntar') {
-      const r = T.addQuestion(root, positional[2], { para: opt('--para'), donde: opt('--donde'), tarea: opt('--tarea') });
+      const r = T.addQuestion(root, positional[2], { para: opt('--para'), donde: opt('--donde'), tarea: opt('--tarea'), ...sel });
       console.log(`Pregunta ${r.pregunta.id} registrada${r.tarea ? ` · ${r.tarea.id} queda bloqueada esperando la respuesta` : ''}. Muéstrasela al usuario para que la publique: «trabajo preguntas».`);
       return;
     }
     if (sub === 'responder') {
       if (!id) { console.log('Uso: trabajo responder <id> --respuesta "…"'); process.exitCode = 2; return; }
-      const r = T.answerQuestion(root, id, opt('--respuesta'));
+      const r = T.answerQuestion(root, id, opt('--respuesta'), sel);
       console.log(`Pregunta ${r.pregunta.id} respondida.${r.liberadas.length ? ` Tareas que la esperaban: ${r.liberadas.map(x => x.id).join(', ')} (retomar con «trabajo iniciar <tarea>»).` : ''}`);
       return;
     }
     if (sub === 'descartar-pregunta') {
       if (!id) { console.log('Uso: trabajo descartar-pregunta <id> --motivo "…"'); process.exitCode = 2; return; }
-      console.log(`Pregunta ${T.dropQuestion(root, id, motivo).pregunta.id} descartada.`);
+      console.log(`Pregunta ${T.dropQuestion(root, id, motivo, sel).pregunta.id} descartada.`);
       return;
     }
     if (sub === 'verificar') {
       if (!id) { console.log('Uso: trabajo verificar <tarea>'); process.exitCode = 2; return; }
-      const r = await T.verifyTask(root, id, { cfg: loadConfig(root), sesion: last.sesion, excepciones: last.excepciones || [], cambios: last.cambios || [] });
+      const r = await T.verifyTask(root, id, { cfg: loadConfig(root), ...sel, excepciones: last.excepciones || [], cambios: last.cambios || [] });
       for (const c of r.controles) console.log(`${SIMBOLO[c.estado] || '•'} ${c.nombre}${c.modulo && c.modulo !== '.' ? ` [${c.modulo}]` : ''}: ${ETIQUETA[c.estado]}${c.motivo ? ` (${c.motivo})` : ''}`);
       if (!r.controles.length) console.log(`• ${ETIQUETA[r.resultado.estado]}: ${r.resultado.motivo}`);
       out(r);
@@ -603,10 +620,10 @@ async function trabajo() {
       process.exitCode = verificadoEstado(r.resultado.estado) ? 0 : 1;
       return;
     }
-    if (sub === 'aceptar') { T.accept(root, { motivo }); console.log('Trabajo aceptado por el usuario (aceptación funcional).'); return; }
-    if (sub === 'cerrar') { T.close(root); console.log('Trabajo cerrado.'); return; }
-    if (sub === 'descartar') { T.close(root, { descartar: true }); console.log('Trabajo descartado.'); return; }
-    console.log('Uso: trabajo [estado] | plan --json … [--sin-base "motivo"] | iniciar <tarea> [--responsable x] | bloquear <tarea> --motivo … | verificar <tarea> | decision "texto" --motivo … | preguntas | preguntar "¿…?" --para quién --donde AB#1234 [--tarea T-01] | responder <id> --respuesta … | descartar-pregunta <id> --motivo … | cerrar · (solo el usuario) aceptar [--motivo …] | descartar');
+    if (sub === 'aceptar') { T.accept(root, { motivo, ...sel }); console.log('Trabajo aceptado por el usuario (aceptación funcional).'); return; }
+    if (sub === 'cerrar') { T.close(root, sel); console.log('Trabajo cerrado.'); return; }
+    if (sub === 'descartar') { T.close(root, { descartar: true, ...sel }); console.log('Trabajo descartado.'); return; }
+    console.log('Uso: trabajo [estado] | listar | usar <id> | (cualquiera con --trabajo <id>) | plan --json … [--sin-base "motivo"] | iniciar <tarea> [--responsable x] | bloquear <tarea> --motivo … | verificar <tarea> | decision "texto" --motivo … | preguntas | preguntar "¿…?" --para quién --donde AB#1234 [--tarea T-01] | responder <id> --respuesta … | descartar-pregunta <id> --motivo … | cerrar · (solo el usuario) aceptar [--motivo …] | descartar');
     process.exitCode = 2;
   } catch (e) { console.log(`No se pudo: ${e.message}`); process.exitCode = 1; }
 }
@@ -655,7 +672,7 @@ function aprobar() {
   if (!last) { console.log('No hay sesiones del harness en este proyecto.'); return; }
   S.updateState(root, last.sesion, st => { st.gate = { estado: 'aprobado', desde: new Date().toISOString() }; });
   S.log(root, { herramienta: 'terminal', evento: 'gate', decision: 'aprobado', detalle: 'aprobado manualmente por el usuario' });
-  try { if (require(path.join(SRC, 'trabajo')).freeze(root, { sesion: last.sesion, via: 'terminal' })) console.log('El plan registrado del trabajo quedó congelado.'); } catch (e) { console.log(`Aviso: no se pudo congelar el plan del trabajo (${e.message}).`); }
+  try { if (require(path.join(SRC, 'trabajo')).freeze(root, { sesion: last.sesion, via: 'terminal', trabajo: opt('--trabajo') })) console.log('El plan registrado del trabajo quedó congelado.'); } catch (e) { console.log(`Aviso: no se pudo congelar el plan del trabajo (${e.message}).`); }
   console.log(`Plan aprobado para la sesión ${last.sesion} (${last.herramienta || '—'}). Pídele al agente que continúe.`);
 }
 
@@ -672,7 +689,7 @@ function workspace() {
   console.log(`Espacio de trabajo: ${fwd(root)}${ws.fuentes.length ? ` (definido en ${ws.fuentes.join(', ')})` : ''}`);
   if (!ws.proyectos.length) console.log('  sin proyectos detectados.');
   for (const p of ws.proyectos) console.log(`  • ${p.nombre.padEnd(22)} ${(p.rel === '.' ? '(raíz)' : p.rel.startsWith('..') ? fwd(p.ruta) : p.rel).padEnd(28)} ${p.stack.join(', ') || '—'}${p.memoria ? ' · memoria' : ''}${p.git ? ' · git' : ''}${p.config ? ' · reglas propias' : ''}`);
-  if (ws.espacio) console.log(`Memoria del espacio: ${fwd(path.join(ws.espacio, '.sdd', 'memoria'))}`);
+  if (ws.espacio) console.log(`Memoria del espacio: ${fwd(require(path.join(SRC, 'memdir')).dir(ws.espacio))}`);
   if (!W.isMulti(ws)) { console.log('\nUn solo proyecto: el harness trabaja como siempre.'); return; }
   if (!extra.length) { console.log('\nTodos los proyectos están dentro de la carpeta abierta: la IA ya puede buscar en todos y no hay nada que configurar.'); return; }
   // Carpetas fuera de la raíz (workspace multi-raíz): la herramienta necesita acceso explícito
@@ -722,7 +739,50 @@ function puntos() {
   console.log('\nVer qué volvería atrás: sdd-harness.js deshacer [número]   ·   aplicarlo: agrega --confirmar');
 }
 
-function deshacer() {
+/** Deshacer solo lo que hizo la IA en los archivos de una tarea (--tarea T-xx) o en rutas (--solo a,b), conservando lo manual. */
+async function deshacerSelectivo({ C, us, name }) {
+  const multi = us.length > 1;
+  const pre = d => (multi ? `${name(d)}/` : '');
+  const sel = { rutas: [], desde: null, id: arg || null };
+  let que;
+  if (opt('--tarea')) {
+    const T = require(path.join(SRC, 'trabajo'));
+    const last = S.listSessions(root).find(s => !s.danado) || {};
+    const w = T.load(root, { sesion: last.sesion, trabajo: opt('--trabajo') });
+    const x = w.trabajo && (w.trabajo.tareas || []).find(t => t.id === opt('--tarea'));
+    if (!x) { console.log(`No hay nada que deshacer: no existe la tarea ${opt('--tarea')} en el trabajo actual (ver: ${BIN} trabajo listar).`); process.exitCode = 1; return; }
+    if (!x.archivos.length) { console.log(`No hay nada que deshacer: ${x.id} no declara archivos. Usa --solo <rutas>.`); process.exitCode = 1; return; }
+    sel.rutas = x.archivos.map(f => path.resolve(root, f));
+    if (x.iniciada && !arg) sel.desde = C.idAt(x.iniciada);
+    que = `lo que hizo la IA en ${x.id} (${x.archivos.join(', ')})${sel.desde ? ' desde que empezó' : ''}`;
+  }
+  if (opt('--solo')) { sel.rutas = [...sel.rutas, ...String(opt('--solo')).split(',').map(r => r.trim()).filter(Boolean)]; que = que || `lo que hizo la IA en ${sel.rutas.join(', ')}`; }
+  if (opt('--desde')) sel.desde = String(opt('--desde'));
+  const base = process.cwd();
+  const pv = C.planSelective(us, sel, base);
+  if (pv.error) { console.log(`No hay nada que deshacer: ${pv.error}`); return; }
+  const lineas = r => [
+    ...r.cambios.map(c => `  ${{ restaurar: '↺', recuperar: '↺', quitar: '✗', fusionar: '⇄' }[c.accion]} ${pre(r.dir)}${c.archivo}${{ recuperar: ' (se recupera: la IA lo borró)', quitar: ' (se quita: lo creó la IA)', fusionar: ' (se quita lo de la IA; tus cambios se conservan)' }[c.accion] || ''}`),
+    ...r.conflictos.map(c => `  ! ${pre(r.dir)}${c.archivo}: no se toca (${c.motivo})`)];
+  console.log(`Deshacer ${que || 'lo que hizo la IA'} (${pv.turnos} turno(s) revisados):`);
+  const show = pv.repos.flatMap(lineas);
+  if (!pv.repos.some(r => r.cambios.length)) { console.log(show.length ? show.join('\n') : '  sin cambios de la IA que quitar.'); return; }
+  console.log(show.slice(0, 60).join('\n') + (show.length > 60 ? `\n  … y ${show.length - 60} más` : ''));
+  console.log('Solo se quitan los cambios de la IA; lo que editaste a mano después se conserva. Antes de aplicar se guarda el estado actual para poder rehacer.');
+  if (!flags.has('--confirmar') && !(await confirmarEnTerminal('\n¿Aplicar? (s/N) '))) {
+    console.log(`\nNo se aplicó. Para aplicarlo: repite el comando con --confirmar`);
+    return;
+  }
+  const r = C.restoreSelective(us, sel, base);
+  if (r.error) { console.log(`No se deshizo nada: ${r.error}`); process.exitCode = 1; return; }
+  const n = r.repos.reduce((k, x) => k + x.aplicados.length, 0); const nc = r.repos.reduce((k, x) => k + x.conflictos.length, 0);
+  S.log(root, { herramienta: 'terminal', evento: 'deshacer', decision: 'aplicado', detalle: `selectivo: ${n} archivo(s), ${nc} sin tocar${opt('--tarea') ? ` (tarea ${opt('--tarea')})` : ''}` });
+  console.log(`✓ ${n} archivo(s) sin los cambios de la IA${nc ? `; ${nc} sin tocar (revísalos a mano)` : ''}.`);
+  if (r.rehacer) console.log(`Para rehacer: ${BIN} deshacer ${r.rehacer} --confirmar`);
+}
+
+async function deshacer() {
+  if (opt('--tarea') || opt('--solo')) return deshacerSelectivo(space());
   const { C, us, name } = space();
   const ref = arg;
   const multi = us.length > 1;
@@ -734,9 +794,11 @@ function deshacer() {
     const show = pv.repos.flatMap(r => [...r.restaurar.map(x => `  ↺ ${pre(r)}${x.archivo}${x.estado === 'borrado' ? ' (se recupera: fue borrado)' : ''}`), ...r.quitar.map(f => `  ✗ ${pre(r)}${f} (se quita: se creó después)`)]);
     if (!show.length) { console.log('  sin diferencias.'); return; }
     console.log(show.slice(0, 60).join('\n') + (show.length > 60 ? `\n  … y ${show.length - 60} más` : ''));
-    console.log(`\nPara aplicarlo: node "${fwd(path.join(SDD_HOME, 'bin', 'sdd-harness.js'))}" deshacer${ref ? ` ${ref}` : ''} --confirmar`);
     console.log('Antes de aplicar se guarda el estado actual, así que también se puede rehacer. Los secretos (.env, claves) y lo ignorado por .gitignore no se tocan.');
-    return;
+    if (!(await confirmarEnTerminal('\n¿Volver a ese punto? (s/N) '))) {
+      console.log(`\nNo se aplicó. Para aplicarlo: ${BIN} deshacer${ref ? ` ${ref}` : ''} --confirmar`);
+      return;
+    }
   }
   const r = C.restoreUnits(us, ref);
   if (r.error) { console.log(`No se deshizo nada: ${r.error}`); process.exitCode = 1; return; }
@@ -746,11 +808,11 @@ function deshacer() {
   if (r.rehacer) console.log(`Para rehacer: sdd-harness.js deshacer ${r.rehacer} --confirmar`);
 }
 
-function perfil() {
+async function perfil() {
   const P = require(path.join(SRC, 'perfiles'));
   const sub = String(arg || 'listar').toLowerCase();
   const nombre = positional[2];
-  const bin = `node "${fwd(path.join(SDD_HOME, 'bin', 'sdd-harness.js'))}"`;
+  const bin = BIN;
   if (sub === 'listar') {
     const ps = P.listar();
     if (!ps.length) { console.log(`No hay perfiles en ${fwd(P.DIR)}.`); return; }
@@ -780,9 +842,13 @@ function perfil() {
   }
   if (!confirma) {
     if (!P.pendientes(pl)) { console.log('\nEl proyecto ya está al día con el perfil.'); return; }
-    console.log(`\nPara aplicarlo: ${bin} perfil aplicar ${nombre}${opt('--ruta') ? ` --ruta "${fwd(pl.root)}"` : ''} --confirmar`);
     console.log('Los archivos reemplazados quedan en git: revísalos con git diff y commitéalos como cualquier cambio.');
-    return;
+    // En la terminal del usuario se pregunta aquí mismo; la IA (sin terminal interactiva) sigue necesitando --confirmar
+    if (!(await confirmarEnTerminal(`\n¿Aplicar el perfil ${nombre}? (s/N) `))) {
+      console.log(`\nNo se aplicó. Para aplicarlo: ${bin} perfil aplicar ${nombre}${opt('--ruta') ? ` --ruta "${fwd(pl.root)}"` : ''} --confirmar`);
+      return;
+    }
+    try { pl = P.aplicar(root, nombre, { forzar: flags.has('--forzar') }); } catch (e) { console.log(`✗ ${e.message}`); process.exitCode = 1; return; }
   }
   if (pl.error) { console.log(`\n✗ No se aplicó nada: ${pl.error}`); process.exitCode = 1; return; }
   S.log(root, { herramienta: 'terminal', evento: 'perfil', decision: 'aplicado', detalle: `${nombre} ${pl.perfil.version}: ${pl.escritos.length} archivo(s)` });
@@ -923,6 +989,19 @@ async function credencial() {
 }
 
 /** Lee una linea del teclado sin mostrarla. Si no hay terminal interactiva, la toma de la entrada estandar. */
+/**
+ * Pregunta s/N en la terminal del usuario. Solo con una terminal interactiva de verdad (entrada y salida) y fuera de
+ * las herramientas de IA: cuando la IA ejecuta el comando no hay terminal, devuelve false y se sigue exigiendo
+ * --confirmar (que el harness trata como decisión crítica del usuario).
+ */
+const AGENTE_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'GEMINI_CLI', 'CURSOR_AGENT', 'OPENCODE'];
+async function confirmarEnTerminal(pregunta) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CI || AGENTE_ENV.some(k => process.env[k])) return false;
+  const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
+  const r = await new Promise(resolve => rl.question(pregunta, a => { rl.close(); resolve(a); }));
+  return /^(s|si|sí|y|yes)$/i.test(String(r || '').trim());
+}
+
 function pedirOculto(mensaje) {
   return new Promise((resolve, reject) => {
     const inp = process.stdin;

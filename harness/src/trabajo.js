@@ -23,33 +23,155 @@ const { redact } = require('./secrets');
 const { harnessCmd } = require('./paths');
 
 const VERSION = 1;
-const file = root => path.join(S.projectDir(root), 'trabajo.json');
 const now = () => new Date().toISOString();
 const newId = () => crypto.randomBytes(4).toString('hex');
 
-/** Trabajo del proyecto: {trabajo, problema}. Un archivo dañado nunca se interpreta como trabajo completo. */
-function load(root) {
-  let raw;
-  try { raw = fs.readFileSync(file(root), 'utf8'); } catch (e) { return { trabajo: null, problema: e.code === 'ENOENT' ? null : `no se pudo leer (${e.code})` }; }
+// ---------- Varios trabajos por proyecto ----------
+// Cada trabajo vive en <estado>/trabajos/<id>.json y cada sesión queda vinculada al suyo (trabajos/sesiones.json).
+// Antes había un único trabajo.json por raíz: dos conversaciones en el mismo repo pisaban el mismo trabajo y los
+// sensores de una contaban como intentos de la otra.
+//  - Una sesión vinculada usa su trabajo.
+//  - Una sesión sin vínculo adopta el único trabajo abierto que no sea de otra sesión.
+//  - Si el único abierto es de otra sesión (tras /clear, o una conversación en paralelo), se MUESTRA para no perder
+//    el contexto, pero no se modifica ni recibe los resultados de esta sesión hasta vincularlo con «trabajo usar <id>».
+//  - Con varios abiertos no se elige ninguno: se listan.
+//  - Sin sesión (llamadas antiguas y pruebas): el trabajo abierto más reciente, como antes.
+//  - «trabajo plan» desde una sesión sin trabajo propio crea uno nuevo, no una propuesta sobre el de otra.
+const dirOf = root => path.join(S.projectDir(root), 'trabajos');
+const safeId = id => String(id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+const fileOf = (root, id) => path.join(dirOf(root), `${safeId(id)}.json`);
+const indexFile = root => path.join(dirOf(root), 'sesiones.json');
+const legacyFile = root => path.join(S.projectDir(root), 'trabajo.json');
+const LEGACY_ID = '_antiguo'; // trabajo.json antiguo que no se pudo migrar (dañado): se informa, nunca se da por bueno
+const fileFor = (root, id) => (id === LEGACY_ID ? legacyFile(root) : fileOf(root, id));
+
+function parse(raw) {
   try {
     const t = JSON.parse(raw);
     if ((t.v || 1) > VERSION) return { trabajo: null, problema: `versión más nueva del harness (v${t.v})` };
     return { trabajo: t, problema: null };
   } catch (e) { return { trabajo: null, problema: `archivo dañado (${e.message.slice(0, 60)})` }; }
 }
+function readFile(f) {
+  let raw;
+  try { raw = fs.readFileSync(f, 'utf8'); } catch (e) { return { trabajo: null, problema: e.code === 'ENOENT' ? null : `no se pudo leer (${e.code})` }; }
+  return parse(raw);
+}
+
+/** El trabajo.json único de versiones anteriores pasa a trabajos/<id>.json (sin vínculo: lo adopta quien siga). */
+function migrateLegacy(root) {
+  const old = legacyFile(root);
+  if (!fs.existsSync(old)) return;
+  try {
+    const { trabajo } = readFile(old);
+    if (!trabajo || !trabajo.id) return; // dañado: se deja donde está para revisarlo a mano
+    fs.mkdirSync(dirOf(root), { recursive: true });
+    const dst = fileOf(root, trabajo.id);
+    if (!fs.existsSync(dst)) S.writeAtomic(dst, JSON.stringify(trabajo, null, 1));
+    fs.renameSync(old, `${old}.migrado`);
+  } catch { /* se reintenta la próxima vez */ }
+}
+
+const readIndex = root => { try { return JSON.parse(fs.readFileSync(indexFile(root), 'utf8')) || {}; } catch { return {}; } };
+/** Vincula la sesión a un trabajo (bajo candado). */
+function bind(root, sesion, id) {
+  if (!sesion || !id) return;
+  const f = indexFile(root);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  S.withLock(f, () => {
+    const idx = readIndex(root);
+    if (idx[sesion] === id) return;
+    idx[sesion] = id;
+    const keys = Object.keys(idx);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete idx[k];
+    S.writeAtomic(f, JSON.stringify(idx, null, 1));
+  });
+}
+
+/** Todos los trabajos del proyecto, del más reciente al más antiguo. */
+function list(root) {
+  migrateLegacy(root);
+  let names = [];
+  try { names = fs.readdirSync(dirOf(root)).filter(n => n.endsWith('.json') && n !== 'sesiones.json'); } catch { names = []; }
+  const idx = readIndex(root);
+  const owners = {};
+  const extra = fs.existsSync(legacyFile(root)) ? [{ id: LEGACY_ID, ...readFile(legacyFile(root)), sesiones: [] }] : [];
+  if (extra.length && !extra[0].problema) extra[0].problema = 'trabajo.json antiguo sin migrar';
+  for (const [ses, id] of Object.entries(idx)) (owners[id] = owners[id] || []).push(ses);
+  // Un trabajo.json antiguo dañado va primero: nunca se pasa por alto
+  return [...extra, ...names.map(n => {
+    const id = n.slice(0, -5);
+    const r = readFile(path.join(dirOf(root), n));
+    return { id, ...r, sesiones: owners[id] || [] };
+  }).sort((a, b) => String((b.trabajo || {}).actualizado || (b.trabajo || {}).creado || '').localeCompare(String((a.trabajo || {}).actualizado || (a.trabajo || {}).creado || '')))];
+}
+const abierto = e => e.problema || (e.trabajo && e.trabajo.estado !== 'cerrado');
+
+/**
+ * Qué trabajo corresponde: {id, otros}. sel = {sesion, trabajo}. `trabajo` (id explícito) manda; si no, el vínculo
+ * de la sesión; si no, la adopción descrita arriba.
+ */
+function resolve(root, sel = {}) {
+  const all = list(root);
+  if (sel.trabajo) {
+    const e = all.find(x => x.id === safeId(sel.trabajo));
+    if (!e) throw new Error(`no existe el trabajo ${sel.trabajo} (trabajos: ${all.map(x => x.id).join(', ') || 'ninguno'})`);
+    return { id: e.id, otros: [] };
+  }
+  if (sel.sesion) {
+    const b = readIndex(root)[sel.sesion];
+    if (b && all.some(x => x.id === b)) return { id: b, otros: [] };
+    const open = all.filter(abierto);
+    const libres = open.filter(x => !x.sesiones.some(s => s !== sel.sesion));
+    if (libres.length === 1 && open.length === 1) return { id: libres[0].id, otros: [], adoptar: true };
+    if (open.length === 1) return { id: open[0].id, otros: [], ajeno: true };
+    return { id: null, otros: open };
+  }
+  const open = all.filter(abierto);
+  if (open.length) return { id: open[0].id, otros: [] };
+  return { id: all.length ? all[0].id : null, otros: [] };
+}
+
+/** Trabajo que corresponde: {trabajo, problema, id, otros}. Un archivo dañado nunca se interpreta como trabajo completo. */
+function load(root, sel = {}) {
+  const r = resolve(root, sel);
+  if (!r.id) return { trabajo: null, problema: null, id: null, otros: r.otros };
+  return { ...readFile(fileFor(root, r.id)), id: r.id, otros: r.otros, ajeno: !!r.ajeno };
+}
 
 /** Modifica el trabajo bajo candado (escritura atómica). fn devuelve el resultado de la operación. */
-function update(root, fn) {
-  const f = file(root);
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  return S.withLock(f, () => {
-    const { trabajo, problema } = load(root);
+function update(root, fn, sel = {}) {
+  let r = resolve(root, sel);
+  if (r.ajeno) {
+    // El trabajo de otra conversación no se toca desde aquí. Un plan nuevo crea el trabajo propio de esta sesión.
+    if (!sel.nuevo) throw new Error(`el trabajo ${r.id} es de otra conversación: si esta continúa esa tarea, vincúlala con «trabajo usar ${r.id}»; si es otra tarea, registra su propio plan`);
+    r = { id: null, otros: [] };
+  }
+  if (r.id === LEGACY_ID) throw new Error('el trabajo guardado no se puede usar: trabajo.json antiguo dañado. Revísalo con «sdd-harness trabajo» (el usuario puede descartarlo).');
+  fs.mkdirSync(dirOf(root), { recursive: true });
+  const lockFile = r.id ? fileOf(root, r.id) : path.join(dirOf(root), '_nuevo');
+  return S.withLock(lockFile, () => {
+    const { trabajo, problema } = r.id ? readFile(fileFor(root, r.id)) : { trabajo: null, problema: null };
     if (problema) throw new Error(`el trabajo guardado no se puede usar: ${problema}. Revísalo con «sdd-harness trabajo» (el usuario puede descartarlo).`);
     const out = fn(trabajo);
     const t = out && out.trabajo !== undefined ? out.trabajo : trabajo;
-    if (t) { t.v = VERSION; t.actualizado = now(); S.writeAtomic(f, JSON.stringify(t, null, 1)); }
+    if (t) {
+      t.v = VERSION; t.actualizado = now();
+      S.writeAtomic(fileOf(root, t.id), JSON.stringify(t, null, 1));
+      // La sesión queda vinculada al trabajo que modificó (también a uno nuevo que reemplaza a uno cerrado)
+      if (sel.sesion && (r.adoptar || t.id !== r.id || !r.id)) bind(root, sel.sesion, t.id);
+    }
     return out;
   });
+}
+
+/** La sesión pasa a trabajar en un trabajo existente (por ejemplo, tras /clear o en otra conversación). */
+function use(root, id, { sesion } = {}) {
+  if (!sesion) throw new Error('no hay una sesión del harness en este proyecto todavía');
+  const e = list(root).find(x => x.id === safeId(id));
+  if (!e) throw new Error(`no existe el trabajo ${id}`);
+  bind(root, sesion, e.id);
+  return e;
 }
 
 // ---------- Plan ----------
@@ -132,7 +254,7 @@ const planHash = t => shortHash(canonical({ o: t.objetivo, a: t.alcance, r: t.re
  * Registra el plan. Antes de la aprobación lo reemplaza; ya aprobado, queda como PROPUESTA hasta que el usuario
  * vuelva a aprobar (así el agente no puede cambiar ni rebajar los criterios aprobados por su cuenta).
  */
-function setPlan(root, raw, { sesion, sinBase = '' } = {}) {
+function setPlan(root, raw, { sesion, sinBase = '', trabajo } = {}) {
   const { plan, errores } = normalizePlan(raw, { root, sinBase });
   if (errores.length) return { ok: false, errores };
   return update(root, t => {
@@ -141,17 +263,18 @@ function setPlan(root, raw, { sesion, sinBase = '' } = {}) {
       t.historial = [...(t.historial || []), { en: now(), evento: 'propuesta', detalle: 'plan nuevo pendiente de aprobación' }].slice(-100);
       return { trabajo: t, ok: true, propuesta: true };
     }
-    const fresh = { v: VERSION, id: newId(), creado: now(), estado: 'borrador', congelado: null, ...plan,
+    const fresh = { v: VERSION, id: t && !t.congelado && t.estado !== 'cerrado' ? t.id : newId(), creado: now(), estado: 'borrador', congelado: null, ...plan,
       tareas: plan.tareas.map(x => ({ ...x, estado: 'pendiente', motivo: '', intentos: [], evidencias: [] })),
       evidencias: [], decisiones: (t && t.estado !== 'cerrado' && t.decisiones) || [], excepciones: [], historial: [{ en: now(), evento: 'plan', detalle: `registrado (${sesion || 'sin sesión'})` }] };
     return { trabajo: fresh, ok: true, propuesta: false };
-  });
+  }, { sesion, trabajo, nuevo: true });
 }
 
 /** El usuario aprobó el plan (GATE): se congela; si había una propuesta, la reemplaza conservando lo ya hecho. */
-function freeze(root, { sesion, via = 'chat' } = {}) {
-  const { trabajo } = load(root);
-  if (!trabajo || trabajo.estado === 'cerrado' || (trabajo.congelado && !trabajo.propuesta)) return null;
+function freeze(root, { sesion, via = 'chat', trabajo: tid } = {}) {
+  const sel = { sesion, trabajo: tid };
+  const { trabajo, ajeno } = load(root, sel);
+  if (!trabajo || ajeno || trabajo.estado === 'cerrado' || (trabajo.congelado && !trabajo.propuesta)) return null;
   return update(root, t => {
     if (t.propuesta) {
       const prev = new Map(t.tareas.map(x => [x.id, x]));
@@ -164,7 +287,7 @@ function freeze(root, { sesion, via = 'chat' } = {}) {
     if (t.estado === 'borrador') t.estado = 'en_curso';
     t.historial = [...(t.historial || []), { en: now(), evento: 'aprobado', detalle: `plan congelado (${via})` }].slice(-100);
     return { trabajo: t, congelado: t.congelado };
-  });
+  }, sel);
 }
 
 // ---------- Evidencias y estado calculado ----------
@@ -198,10 +321,10 @@ function criterion(root, t, req, c) {
 }
 
 /** Vista calculada: qué falta y por qué. */
-function status(root) {
-  const { trabajo: t, problema } = load(root);
+function status(root, sel = {}) {
+  const { trabajo: t, problema, otros, ajeno } = load(root, sel);
   if (problema) return { problema };
-  if (!t) return null;
+  if (!t) return otros && otros.length ? { sinVinculo: true, otros: otros.map(o => ({ id: o.id, objetivo: o.trabajo ? o.trabajo.objetivo : `(${o.problema})`, sesiones: o.sesiones })) } : null;
   const tareas = t.tareas.map(x => {
     const reverify = x.estado === 'verificada' && aprobadaCon(t, x).some(e => !vigente(root, e));
     return { ...x, estado: reverify ? 'por_reverificar' : x.estado, motivo: reverify ? 'sus archivos cambiaron después de verificarla' : x.motivo };
@@ -220,19 +343,21 @@ function status(root) {
   for (const r of requisitos) for (const c of r.criterios) if (!c.ok) faltan.push(`${r.id}/${c.id}: ${c.motivo}`);
   for (const x of tareas) if (x.estado !== 'verificada') faltan.push(`${x.id} ${ETAREA[x.estado] || x.estado}${x.motivo ? `: ${x.motivo}` : ''}`);
   for (const q of abiertas) faltan.push(`pregunta ${q.id} sin responder${q.para ? ` (${q.para})` : ''}: ${q.texto}`);
-  return { trabajo: t, estado, tecnico, requisitos, tareas, preguntas, abiertas, faltan };
+  return { trabajo: t, estado, tecnico, requisitos, tareas, preguntas, abiertas, faltan, ajeno };
 }
 
 const ETAREA = { pendiente: 'pendiente', en_curso: 'en curso', bloqueada: 'bloqueada', verificada: 'verificada', por_reverificar: 'por reverificar' };
 const ETRABAJO = { borrador: 'plan sin aprobar', en_curso: 'en curso', bloqueado: 'bloqueado', tecnicamente_completo: 'técnicamente completo (falta la aceptación del usuario)', aceptado: 'aceptado por el usuario', cerrado: 'cerrado' };
 
 /** Resumen corto para el contexto del agente (al iniciar y tras compactar) y para la terminal. */
-function summary(root, { max = 8 } = {}) {
-  const s = status(root);
+function summary(root, { max = 8, ...sel } = {}) {
+  const s = status(root, sel);
   if (!s) return '';
+  if (s.sinVinculo) return `Trabajos abiertos en este proyecto, de otras conversaciones (ninguno es de esta): ${s.otros.map(o => `${o.id} «${o.objetivo}»`).join(' · ')}. Si el usuario quiere continuar uno, vincúlalo con «${harnessCmd('trabajo usar <id>')}»; si es un pedido nuevo, registra su propio plan.`;
   if (s.problema) return `Trabajo del proyecto: no se puede leer (${s.problema}); nada se da por completado hasta revisarlo.`;
   if (s.estado === 'cerrado') return '';
   const lines = [`Trabajo en curso: ${s.trabajo.objetivo} — ${ETRABAJO[s.estado]}`];
+  if (s.ajeno) lines.push(`Es el trabajo ${s.trabajo.id} de otra conversación. Si esta continúa esa tarea, vincúlalo con «${harnessCmd(`trabajo usar ${s.trabajo.id}`)}» antes de seguir; si es un pedido nuevo, registra su propio plan.`);
   lines.push(`Requisitos: ${s.requisitos.filter(r => r.tecnico).length}/${s.requisitos.length} con evidencia vigente · Tareas: ${s.tareas.map(x => `${x.id} ${ETAREA[x.estado]}${x.responsable ? ` (${x.responsable})` : ''}`).join(' · ')}`);
   if (s.trabajo.nota) lines.push(`Aviso del plan: ${s.trabajo.nota}. El plan no se apoya en archivos que ya existan: antes de implementar, confirma dónde va cada cosa en este proyecto.`);
   if (s.faltan.length) lines.push(`Falta: ${s.faltan.slice(0, max).join(' · ')}${s.faltan.length > max ? ` (+${s.faltan.length - max} más)` : ''}`);
@@ -240,7 +365,7 @@ function summary(root, { max = 8 } = {}) {
   for (const q of (s.abiertas || []).slice(0, 5)) lines.push(`Pregunta abierta ${q.id}${q.para ? ` para ${q.para}` : ''}${q.donde ? ` en ${q.donde}` : ''}: ${q.texto} — no la respondas tú ni la des por resuelta.`);
   const resp = (s.preguntas || []).filter(q => q.estado === 'respondida').slice(-3);
   for (const q of resp) lines.push(`Pregunta ${q.id} ya respondida: ${q.texto} → ${q.respuesta}`);
-  lines.push(`Estado verificable: «${harnessCmd('trabajo')}». Decir «terminé» no completa nada: cada tarea se verifica con «trabajo verificar <tarea>».`);
+  lines.push(`Estado verificable (trabajo ${s.trabajo.id}): «${harnessCmd('trabajo')}». Decir «terminé» no completa nada: cada tarea se verifica con «trabajo verificar <tarea>».`);
   return lines.join('\n');
 }
 
@@ -254,21 +379,21 @@ function taskOf(t, id) {
 const requireFrozen = t => { if (!t) throw new Error('no hay un trabajo registrado («trabajo plan»)'); if (!t.congelado) throw new Error('el plan aún no está aprobado por el usuario: preséntalo y espera su «sí»'); };
 
 /** Empieza una tarea (sus dependencias deben estar verificadas). Un responsable no pisa a otro sin --tomar. */
-function startTask(root, id, { responsable = null, tomar = false } = {}) {
+function startTask(root, id, { responsable = null, tomar = false, ...sel } = {}) {
   return update(root, t => {
     requireFrozen(t);
     const x = taskOf(t, id);
     const pend = x.depende.filter(d => taskOf(t, d).estado !== 'verificada');
     if (pend.length) throw new Error(`${id} depende de ${pend.join(', ')}, que aún no están verificadas`);
     if (x.estado === 'en_curso' && x.responsable && responsable && x.responsable !== responsable && !tomar) throw new Error(`${id} ya la trabaja «${x.responsable}» (usa --tomar si de verdad corresponde)`);
-    x.estado = 'en_curso'; x.motivo = ''; if (responsable) x.responsable = responsable;
+    x.estado = 'en_curso'; x.motivo = ''; x.iniciada = x.iniciada || now(); if (responsable) x.responsable = responsable;
     return { trabajo: t, tarea: x };
-  });
+  }, sel);
 }
 
-function blockTask(root, id, motivo) {
+function blockTask(root, id, motivo, sel = {}) {
   if (!String(motivo || '').trim()) throw new Error('indica el motivo del bloqueo (--motivo "…")');
-  return update(root, t => { requireFrozen(t); const x = taskOf(t, id); x.estado = 'bloqueada'; x.motivo = redact(String(motivo)).slice(0, 300); return { trabajo: t, tarea: x }; });
+  return update(root, t => { requireFrozen(t); const x = taskOf(t, id); x.estado = 'bloqueada'; x.motivo = redact(String(motivo)).slice(0, 300); return { trabajo: t, tarea: x }; }, sel);
 }
 
 /** Registra un intento y aplica el criterio de «sin progreso». */
@@ -287,9 +412,11 @@ function addAttempt(x, resultado, firma, limit) {
  * Verifica una tarea: corre los controles de sus criterios (sensores) y sus comandos de aceptación sobre sus archivos
  * y guarda la evidencia. Solo con todo verificado (o con excepción del usuario para esa huella) pasa a «verificada».
  */
-async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [] } = {}) {
-  const { trabajo: t0, problema } = load(root);
+async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [], trabajo: tid } = {}) {
+  const sel = { sesion, trabajo: tid };
+  const { trabajo: t0, problema, ajeno } = load(root, sel);
   if (problema) throw new Error(`el trabajo guardado no se puede usar: ${problema}`);
+  if (ajeno) throw new Error(`el trabajo ${t0.id} es de otra conversación: vincúlalo con «trabajo usar ${t0.id}» antes de verificar`);
   requireFrozen(t0);
   const x0 = taskOf(t0, id);
   const pend = x0.depende.filter(d => taskOf(t0, d).estado !== 'verificada');
@@ -348,7 +475,7 @@ async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [
       sinProgreso = addAttempt(x, res.estado, firma, limit);
     }
     return { trabajo: t, tarea: x, resultado: res, controles, evidencias: ids, sinProgreso };
-  });
+  }, sel);
 }
 
 /**
@@ -356,9 +483,10 @@ async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [
  * las tareas en curso (para detectar falta de progreso) y vence las tareas verificadas cuyos archivos cambiaron.
  * @returns {string[]} avisos para el agente
  */
-function recordRun(root, { sesion, sensores, archivos, cfg }) {
-  const { trabajo } = load(root);
-  if (!trabajo || !trabajo.congelado || trabajo.estado === 'cerrado' || !sensores || !sensores.estado) return [];
+function recordRun(root, { sesion, sensores, archivos, cfg, trabajo: tid }) {
+  const sel = { sesion, trabajo: tid };
+  const { trabajo, ajeno } = load(root, sel);
+  if (!trabajo || ajeno || !trabajo.congelado || trabajo.estado === 'cerrado' || !sensores || !sensores.estado) return [];
   const limit = Number(((cfg || {}).trabajo || {}).maxIntentosSinProgreso) || 3;
   const notes = [];
   update(root, t => {
@@ -374,7 +502,7 @@ function recordRun(root, { sesion, sensores, archivos, cfg }) {
       }
     }
     return { trabajo: t };
-  });
+  }, sel);
   return notes;
 }
 
@@ -382,14 +510,14 @@ function recordRun(root, { sesion, sensores, archivos, cfg }) {
  * Aceptación funcional (solo el usuario: desde su terminal, o con su mensaje en el chat que lee el hook; el agente
  * no puede ejecutarla). via: 'terminal' | 'chat'.
  */
-function accept(root, { motivo = '', via = 'terminal' } = {}) {
+function accept(root, { motivo = '', via = 'terminal', ...sel } = {}) {
   return update(root, t => {
     requireFrozen(t);
     t.aceptado = { en: now(), via, motivo: redact(String(motivo)).slice(0, 300) };
     t.estado = 'aceptado';
     t.historial = [...(t.historial || []), { en: now(), evento: 'aceptado', detalle: `aceptación funcional del usuario (${via})` }].slice(-100);
     return { trabajo: t };
-  });
+  }, sel);
 }
 
 /**
@@ -398,9 +526,10 @@ function accept(root, { motivo = '', via = 'terminal' } = {}) {
  * menos un criterio manual pendiente. Desde la terminal la aceptación no exige esto (decide el usuario a sabiendas).
  * @returns {{ok: boolean, motivo?: string, criterios?: string[]}}
  */
-function acceptableInChat(root) {
-  const s = status(root);
-  if (!s) return { ok: false, motivo: 'no hay un trabajo registrado' };
+function acceptableInChat(root, sel = {}) {
+  const s = status(root, sel);
+  if (!s || s.sinVinculo) return { ok: false, motivo: 'no hay un trabajo registrado' };
+  if (s.ajeno) return { ok: false, motivo: `el trabajo ${s.trabajo.id} es de otra conversación (vincúlalo con «trabajo usar ${s.trabajo.id}»)` };
   if (s.problema) return { ok: false, motivo: `el estado del trabajo no se pudo leer (${s.problema})` };
   if (!s.trabajo.congelado) return { ok: false, motivo: 'el plan aún no está aprobado' };
   if (['aceptado', 'cerrado'].includes(s.estado)) return { ok: false, motivo: 'el trabajo ya está aceptado' };
@@ -415,13 +544,13 @@ function acceptableInChat(root) {
 }
 
 /** Cierra (aceptado) o descarta (solo el usuario) el trabajo actual. */
-function close(root, { descartar = false } = {}) {
+function close(root, { descartar = false, ...sel } = {}) {
   return update(root, t => {
     if (!t) throw new Error('no hay un trabajo registrado');
     if (!descartar && t.estado !== 'aceptado') throw new Error('solo se cierra un trabajo aceptado por el usuario (o lo descarta el usuario: «trabajo descartar»)');
     t.estado = 'cerrado'; t.cerrado = { en: now(), descartado: descartar };
     return { trabajo: t };
-  });
+  }, sel);
 }
 
 // ---------- Preguntas abiertas ----------
@@ -442,7 +571,7 @@ const questionOf = (t, id) => {
  * Registra una duda. Con «tarea», esa tarea queda bloqueada esperando la respuesta, así que el trabajo no avanza
  * sobre lo que depende de ella y el resto sí puede seguir.
  */
-function addQuestion(root, texto, { para = '', donde = '', tarea = null } = {}) {
+function addQuestion(root, texto, { para = '', donde = '', tarea = null, ...sel } = {}) {
   if (!corto(texto)) throw new Error('indica la pregunta: trabajo preguntar "¿…?" --para "quién responde" --donde "AB#1234"');
   return update(root, t => {
     if (!t) throw new Error('no hay un trabajo registrado («trabajo plan»). Si todavía no hay plan, pregúntale al usuario en el chat.');
@@ -455,11 +584,11 @@ function addQuestion(root, texto, { para = '', donde = '', tarea = null } = {}) 
       x.motivo = corto(`espera respuesta${q.para ? ` de ${q.para}` : ''} [${q.id}]: ${q.texto}`);
     }
     return { trabajo: t, pregunta: q, tarea: x };
-  });
+  }, sel);
 }
 
 /** Llegó la respuesta. Devuelve las tareas que la esperaban: el agente informa y las retoma con «trabajo iniciar». */
-function answerQuestion(root, id, respuesta) {
+function answerQuestion(root, id, respuesta, sel = {}) {
   if (!corto(respuesta)) throw new Error('indica la respuesta: trabajo responder <id> --respuesta "…"');
   return update(root, t => {
     if (!t) throw new Error('no hay un trabajo registrado');
@@ -469,11 +598,11 @@ function answerQuestion(root, id, respuesta) {
     const liberadas = t.tareas.filter(x => x.estado === 'bloqueada' && String(x.motivo || '').includes(`[${q.id}]`));
     for (const x of liberadas) x.motivo = corto(`respondida [${q.id}]: ${q.respuesta}. Retomar con «trabajo iniciar ${x.id}».`);
     return { trabajo: t, pregunta: q, liberadas };
-  });
+  }, sel);
 }
 
 /** La duda dejó de aplicar (cambió el alcance, se resolvió leyendo el código). Queda registrada con su motivo. */
-function dropQuestion(root, id, motivo) {
+function dropQuestion(root, id, motivo, sel = {}) {
   if (!corto(motivo)) throw new Error('indica por qué se descarta: trabajo descartar-pregunta <id> --motivo "…"');
   return update(root, t => {
     if (!t) throw new Error('no hay un trabajo registrado');
@@ -481,14 +610,14 @@ function dropQuestion(root, id, motivo) {
     if (q.estado !== 'abierta') throw new Error(`la pregunta ${id} ya está ${EPREGUNTA[q.estado]}`);
     q.estado = 'descartada'; q.respuesta = corto(motivo, 300); q.respondida = now();
     return { trabajo: t, pregunta: q };
-  });
+  }, sel);
 }
 
 /** Preguntas abiertas, de la más antigua a la más nueva. */
 const openQuestions = t => (t && t.preguntas || []).filter(q => q.estado === 'abierta');
 
-function addDecision(root, texto, motivo) {  if (!String(texto || '').trim() || !String(motivo || '').trim()) throw new Error('indica la decisión y su motivo: trabajo decision "texto" --motivo "por qué"');
-  return update(root, t => { if (!t) throw new Error('no hay un trabajo registrado'); t.decisiones = [...(t.decisiones || []), { en: now(), texto: redact(String(texto)).slice(0, 300), motivo: redact(String(motivo)).slice(0, 300) }].slice(-50); return { trabajo: t }; });
+function addDecision(root, texto, motivo, sel = {}) {  if (!String(texto || '').trim() || !String(motivo || '').trim()) throw new Error('indica la decisión y su motivo: trabajo decision "texto" --motivo "por qué"');
+  return update(root, t => { if (!t) throw new Error('no hay un trabajo registrado'); t.decisiones = [...(t.decisiones || []), { en: now(), texto: redact(String(texto)).slice(0, 300), motivo: redact(String(motivo)).slice(0, 300) }].slice(-50); return { trabajo: t }; }, sel);
 }
 
-module.exports = { load, status, summary, normalizePlan, setPlan, freeze, startTask, blockTask, verifyTask, recordRun, accept, acceptableInChat, close, addDecision, addQuestion, answerQuestion, dropQuestion, openQuestions, planHash, ETAREA, ETRABAJO, EPREGUNTA };
+module.exports = { load, list, use, status, summary, normalizePlan, setPlan, freeze, startTask, blockTask, verifyTask, recordRun, accept, acceptableInChat, close, addDecision, addQuestion, answerQuestion, dropQuestion, openQuestions, planHash, ETAREA, ETRABAJO, EPREGUNTA };

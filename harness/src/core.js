@@ -115,11 +115,11 @@ function contextFor(ev, st, source, ws = spaceOf(ev)) {
   try { mem = memory.contextBlock(ev.root, { source, mapa: ws ? W.mapBlock(ws) : '', espacio: ws && ws.espacio, proyectos: loaded }); }
   catch (e) {
     logEv(ev, { evento: 'memoria', decision: 'error', detalle: e.message });
-    mem = tag(`No se pudo leer la memoria del proyecto (${e.message}). Lee .sdd/memoria/MEMORIA.md y sesion.md antes de seguir y avísale al usuario; no reconstruyas el contexto explorando todo el proyecto.`);
+    mem = tag(`No se pudo leer la memoria del proyecto (${e.message}). Lee MEMORIA.md y sesion.md de ${require('./memdir').dir(ev.root).replace(/\\/g, '/')} antes de seguir y avísale al usuario; no reconstruyas el contexto explorando todo el proyecto.`);
   }
   // El estado verificable del trabajo va junto a la memoria: tras compactar, la sesión sabe qué falta y por qué
   let work = '';
-  try { work = T.summary(ev.root); } catch { work = ''; }
+  try { work = T.summary(ev.root, { sesion: ev.sessionId }); } catch { work = ''; }
   return [mem, work && tag(work)].filter(Boolean).join('\n\n');
 }
 
@@ -192,6 +192,17 @@ function checkpoint(ev, st, cfg, abs = null, ws = spaceOf(ev)) {
   else if (!r.hechos.length) logEv(ev, { evento: 'punto', decision: 'omitido', detalle: !checkpoints.hasGit() ? 'git no disponible' : todo.some(u => checkpoints.isSlow(u.dir)) ? 'proyecto grande: ejecuta sdd-harness.js puntos --iniciar' : 'no se pudo guardar' });
 }
 
+/** Estado "después" del turno (para deshacer solo lo de la IA sin perder cambios manuales posteriores). */
+function afterTurn(ev, st, cfg, ws) {
+  const d = cfg.deshacer || {};
+  const p = st.puntos;
+  if (d.activo === false || !p || p.turno !== (st.turno || 0) || !(p.unidades || []).length) return;
+  try {
+    const us = checkpoints.units(ws || { raiz: ev.root, carpetas: [ev.root], proyectos: [] }).filter(u => p.unidades.includes(u.dir));
+    checkpoints.snapshotAfter(us, p.id, { excluir: [].concat(d.excluir || []) });
+  } catch { /* no es crítico */ }
+}
+
 function onPrompt(ev) {
   // Los mensajes que genera el propio harness (p. ej. "corrige los sensores") no son del usuario.
   const said = gate.userText(ev.prompt);
@@ -211,7 +222,7 @@ function onPrompt(ev) {
   // y solo si lo único que falta son criterios manuales. Nunca abre el GATE: «acepto» no es un pedido de cambio.
   const aceptaEnChat = gate.isAcceptance(said) && (cfg.trabajo || {}).aceptarEnChat !== false && !cfg.apagado;
   let aceptable = null;
-  if (aceptaEnChat) { try { aceptable = T.acceptableInChat(ev.root); } catch (e) { aceptable = { ok: false, motivo: e.message }; } }
+  if (aceptaEnChat) { try { aceptable = T.acceptableInChat(ev.root, { sesion: ev.sessionId }); } catch (e) { aceptable = { ok: false, motivo: e.message }; } }
   st = S.updateState(ev.root, ev.sessionId, s => {
     const before = s.gate.estado;
     notes.push(...diagnosticNotes(s, cfg));
@@ -260,7 +271,7 @@ function onPrompt(ev) {
   if (aceptaEnChat && aceptable) {
     let r = aceptable;
     if (r.ok) {
-      try { T.accept(ev.root, { motivo: `aceptado en el chat: «${said.trim().slice(0, 120)}»`, via: 'chat' }); } catch (e) { r = { ok: false, motivo: e.message }; }
+      try { T.accept(ev.root, { motivo: `aceptado en el chat: «${said.trim().slice(0, 120)}»`, via: 'chat', sesion: ev.sessionId }); } catch (e) { r = { ok: false, motivo: e.message }; }
     }
     if (r.ok) {
       logEv(ev, { evento: 'trabajo', decision: 'aceptado', turno: st.turno, detalle: `en el chat (${r.criterios.join(', ')})` });
@@ -360,6 +371,16 @@ function onPre(ev) {
     return out;
   }
   if (t.kind === 'edit') {
+    // Borrar un archivo existente por parche o herramienta de edición recibe el mismo trato que «rm»: confirmación
+    // crítica por archivo. Antes un «*** Delete File» pasaba como una edición más.
+    for (const p of t.deletes || []) {
+      const r = policy.checkPath(p, 'write');
+      if (r.decision === 'deny') return deny(r.reason);
+      if (!fs.existsSync(r.abs) || r.temporal || r.memoriaAgente) continue;
+      const rel = r.inside ? r.rel : r.abs;
+      const d = criticalDecision(ev, cfg, A.forEdit(ev, `borrar ${rel}`, []), `borra ${rel} (decisión crítica, igual que rm)`);
+      if (d) { logEv(ev, { evento: 'edición', decision: d.decision, detalle: `borrar ${rel}` }); return d; }
+    }
     // ¿Todas las rutas quedaron validadas por el harness? (dentro del proyecto o en la memoria del propio agente)
     let validada = (t.paths || []).length > 0;
     for (const p of t.paths || []) {
@@ -620,6 +641,7 @@ async function onStop(ev) {
       s.huellas = snap;
     }
   });
+  afterTurn(ev, st, cfg, ws);
   const result = {};
   // Mensaje de commit sugerido con línea de atribución de una IA: se pide reescribirlo (una vez).
   const attribution = !ev.stopActive && findAttribution(last);
@@ -656,8 +678,8 @@ async function onStop(ev) {
   st = S.readState(ev.root, ev.sessionId);
   if (!result.block && !esperando && !ev.aborted && !ev.stopActive && !asks && !cfg.apagado) {
     let s = null;
-    try { s = T.status(ev.root); } catch { s = null; }
-    const sig = s && !s.problema && s.trabajo.congelado && !['tecnicamente_completo', 'aceptado', 'cerrado'].includes(s.estado) ? shortHash(JSON.stringify(s.faltan)) : null;
+    try { s = T.status(ev.root, { sesion: ev.sessionId }); } catch { s = null; }
+    const sig = s && !s.problema && !s.ajeno && s.trabajo && s.trabajo.congelado && !['tecnicamente_completo', 'aceptado', 'cerrado'].includes(s.estado) ? shortHash(JSON.stringify(s.faltan)) : null;
     if (notes.length || (sig && CLAIMS_DONE.test(last) && st.avisoIncompleto !== sig)) {
       // Una vez por situación: el agente ve qué falta según el estado verificable y lo explica al usuario
       S.updateState(ev.root, ev.sessionId, x => { x.avisoIncompleto = sig; });
@@ -717,7 +739,22 @@ function onResponse(ev) {
   return null;
 }
 
-const HANDLERS = { session: onSession, prompt: onPrompt, pre: onPre, post: onPost, stop: onStop, compact: onCompact, response: onResponse, subagentStop: onSubagentStop };
+/**
+ * El cliente está por pedir aprobación (Codex PermissionRequest). Solo opina sobre ediciones: si la edición pasa los
+ * mismos controles que en PreToolUse con diálogo nativo, se aprueba sin mostrar el diálogo; si el harness la
+ * rechazaría, se rechaza. Comandos, MCP y lo demás siguen el flujo de aprobación normal del cliente.
+ */
+async function onPermission(ev) {
+  const t = ev.tool || {};
+  if (t.kind !== 'edit') return null;
+  const r = await onPre({ ...ev, event: 'pre', nativeAsk: true });
+  if (!r || !r.decision) return null;
+  if (r.decision === 'allow') return { permiso: 'allow', reason: r.reason };
+  if (r.decision === 'deny') return { permiso: 'deny', reason: r.reason };
+  return null; // «ask»: que pregunte el cliente
+}
+
+const HANDLERS = { session: onSession, prompt: onPrompt, pre: onPre, post: onPost, stop: onStop, compact: onCompact, response: onResponse, subagentStop: onSubagentStop, permission: onPermission };
 
 /** ¿La acción es crítica según la política? (sin tocar el estado: sirve aunque el estado haya fallado) */
 function isCriticalAction(ev, cfg) {

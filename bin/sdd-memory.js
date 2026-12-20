@@ -1,17 +1,20 @@
 #!/usr/bin/env node
-// Memoria del proyecto (.sdd/memoria). Uso:
+// Memoria del proyecto (fuera del repo: ~/.sdd-orquestador/proyectos/<id>/memoria). Uso:
+//   node sdd-memory.js ruta                       imprime la carpeta de la memoria de este proyecto
 //   node sdd-memory.js init                       crea la estructura (no sobrescribe)
 //   node sdd-memory.js stats                      tamaños vs presupuesto (sin gastar tokens leyendo)
 //   node sdd-memory.js history <id> <tipo> "resumen" ["archivos clave"]
-//   node sdd-memory.js backup                     copia la memoria a .sdd/memoria/.respaldo/<fecha>/
+//   node sdd-memory.js backup                     copia la memoria a <memoria>/.respaldo/<fecha>/
 'use strict';
 const fs = require('fs');
 const path = require('path');
 
 const { findProjectRoot } = require(path.join(__dirname, '..', 'harness', 'src', 'util'));
+const MD = require(path.join(__dirname, '..', 'harness', 'src', 'memdir'));
 
 // Siempre la memoria del proyecto que contiene la carpeta actual (raíz con .git), no la de una subcarpeta ni otra
-const DIR = path.join(findProjectRoot(process.cwd()), '.sdd', 'memoria');
+const ROOT = findProjectRoot(process.cwd());
+const DIR = MD.dir(ROOT);
 const BUDGET = { 'MEMORIA.md': 60, 'decisiones.md': 300, 'pendientes.md': 80, 'historial.md': 200, 'sesion.md': 40, tema: 150 };
 const today = () => new Date().toISOString().slice(0, 10);
 const lines = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split(/\r?\n/).length : 0;
@@ -25,13 +28,14 @@ const TEMPLATES = {
 };
 
 function init() {
+  MD.ensure(ROOT);
   fs.mkdirSync(path.join(DIR, 'temas'), { recursive: true });
   const created = [];
   for (const [f, t] of Object.entries(TEMPLATES)) {
     const p = path.join(DIR, f);
     if (!fs.existsSync(p)) { fs.writeFileSync(p, t); created.push(f); }
   }
-  console.log(JSON.stringify({ dir: path.relative(process.cwd(), DIR).replace(/\\/g, '/'), created }));
+  console.log(JSON.stringify({ dir: DIR.replace(/\\/g, '/'), created }));
 }
 
 function stats() {
@@ -64,7 +68,8 @@ function backup() {
   const dst = path.join(DIR, '.respaldo', today());
   const copy = (s, d) => { fs.mkdirSync(d, { recursive: true }); for (const e of fs.readdirSync(s, { withFileTypes: true })) { if (e.name === '.respaldo') continue; const a = path.join(s, e.name), b = path.join(d, e.name); e.isDirectory() ? copy(a, b) : fs.copyFileSync(a, b); } };
   copy(DIR, dst);
-  console.log(JSON.stringify({ backup: path.relative(process.cwd(), dst).replace(/\\/g, '/') }));
+  console.log(JSON.stringify({ backup: dst.replace(/\\/g, '/') }));
 }
 
-({ init, stats, history, backup }[cmd] || (() => { console.error('Comandos: init | stats | history | backup'); process.exit(1); }))();
+const ruta = () => console.log(DIR.replace(/\\/g, '/'));
+({ ruta, init, stats, history, backup }[cmd] || (() => { console.error('Comandos: ruta | init | stats | history | backup'); process.exit(1); }))();

@@ -19,4 +19,10 @@ function project(files = {}, { git = true } = {}) {
 }
 
 const REPO = path.resolve(__dirname, '..', '..');
-module.exports = { tmp, project, REPO };
+/** Archivo de la memoria de un proyecto, fuera del repo (misma regla que harness/src/memdir.js). */
+function memFile(sddHome, dir, ...parts) {
+  const r = path.resolve(dir);
+  const id = require('crypto').createHash('sha1').update(process.platform === 'win32' ? r.toLowerCase() : r).digest('hex').slice(0, 10);
+  return path.join(sddHome, 'proyectos', id, 'memoria', ...parts);
+}
+module.exports = { tmp, project, REPO, memFile };

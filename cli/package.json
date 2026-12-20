@@ -1,0 +1,8 @@
+{
+  "name": "sdd-orquestador-cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Comando sdd del Orquestador SDD (lanzador de ~/.sdd-orquestador/bin/sdd-harness.js)",
+  "license": "MIT",
+  "bin": { "sdd": "sdd.js" }
+}

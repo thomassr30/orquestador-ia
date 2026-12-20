@@ -14,7 +14,7 @@ Carga `tracker-common` (principios y aprobaciones).
 - Sin integración: el usuario pega el work item.
 
 ## Qué registrar por proyecto
-Va en la memoria del proyecto (`.sdd/memoria/`), una vez, para no volver a preguntarlo ni adivinarlo:
+Va en la memoria del proyecto (`<memoria>/`, fuera del repo), una vez, para no volver a preguntarlo ni adivinarlo:
 - **Organización** y **proyecto** (la URL `dev.azure.com/<organización>/<proyecto>`).
 - **Equipo** por defecto, cuando el proyecto tiene más de uno.
 - **Area path** e **iteration path** habituales del trabajo.

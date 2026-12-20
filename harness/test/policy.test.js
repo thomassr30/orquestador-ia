@@ -214,3 +214,18 @@ test('GATE: antes de aprobar se explora libremente; solo se frena lo que puede e
   for (const c of ['sed -i s/a/b/ x', 'echo x > a.ts', 'cp a b', 'npx prettier --write .', 'npx eslint --fix .', 'npm run format', 'node scripts/gen.js', 'sh .githooks/pre-push',
     'ng generate component x', 'go mod tidy', 'find . -name "*.orig" | xargs rm', 'Set-Content a.txt x', 'npx vitest run -u']) assert.ok(mayWrite(c), c);
 });
+
+test('comandos indirectos: se clasifica lo que de verdad se ejecuta (xargs, find -exec, find -delete, … | sh)', () => {
+  const crit = c => { const r = p.checkCommand(c); return r.decision === 'ask' && r.critical === true; };
+  for (const c of ['ls | xargs rm', 'ls | xargs -n1 -I{} rm {}', 'find . -name "*.tmp" -delete', 'find . -exec rm {} \\;', 'find . -execdir unlink {} +', 'echo "rm -rf x" | sh', 'cat script | bash -s', 'find . -exec git push \\;']) {
+    assert.ok(crit(c), c);
+  }
+  // Lo que solo lee sigue libre
+  for (const c of ['git ls-files | xargs grep foo', 'find . -type f', 'find . -name x -exec cat {} +', 'ls | xargs']) assert.strictEqual(d(c), 'allow', c);
+  // Compuesto: gana la parte más restrictiva
+  assert.ok(crit('npm test && ls | xargs rm'));
+  assert.strictEqual(d('npm test && find . -type f'), 'allow');
+  // Antes del plan, también cuentan como escritura
+  const { mayWrite } = require('../src/policy');
+  if (mayWrite) for (const c of ['find . -delete', 'echo x | sh', 'ls | xargs rm']) assert.ok(mayWrite(c), c);
+});

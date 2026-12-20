@@ -1,6 +1,6 @@
 ---
 name: sdd-memory
-description: "Memoria persistente del proyecto en .sdd/memoria (índice compacto, decisiones, temas, historial y contexto de sesión), siempre activa y optimizada en tokens — lectura selectiva al iniciar, actualización de sesión durante el trabajo, guardado automático de lo durable al terminar, y compactación sin perder información. Usar en todo flujo SDD y cuando el usuario pida recordar, ver, compactar u olvidar algo, o use /sdd-memory."
+description: "Memoria persistente del proyecto en <memoria> (índice compacto, decisiones, temas, historial y contexto de sesión), siempre activa y optimizada en tokens — lectura selectiva al iniciar, actualización de sesión durante el trabajo, guardado automático de lo durable al terminar, y compactación sin perder información. Usar en todo flujo SDD y cuando el usuario pida recordar, ver, compactar u olvidar algo, o use /sdd-memory."
 ---
 # Memoria del proyecto
 
@@ -8,9 +8,10 @@ Acción pedida: $ARGUMENTS (ver | guardar | compactar | olvidar <x> | init). Sin
 
 Formato y presupuestos: `references/format.md`. Compactación: `references/compaction.md`.
 
-## Estructura (en la raíz del proyecto)
+## Estructura (fuera del repositorio)
+La memoria de cada proyecto vive en `~/.sdd-orquestador/proyectos/<id>/memoria/` (`<memoria>`), nunca dentro del repo. La ruta exacta viene en el contexto SDD o con `node "{{SDD_HOME}}/bin/sdd-memory.js" ruta`. Si el proyecto aún tiene una `<memoria>/` antigua, el harness la copia ahí la primera vez; no la borres sin que el usuario lo pida.
 ```
-.sdd/memoria/
+<memoria>/
 ├── MEMORIA.md       # ÍNDICE compacto (≤ 60 líneas): qué es, stack, mapa de módulos, convenciones, comandos, temas
 ├── decisiones.md    # registro de decisiones (ADR corto), con estado vigente/reemplazada
 ├── temas/<tema>.md  # conocimiento por área (configuración, despliegue, un módulo…) — se lee solo si aplica

@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { project, tmp, REPO } = require('./helpers');
+const { project, tmp, REPO, memFile } = require('./helpers');
 
 const SDD_HOME = tmp('sdd-home-');
 const HOOK = path.join(REPO, 'bin', 'sdd-hook.js');
@@ -51,7 +51,8 @@ test('Claude Code: GATE, permisos, sensores al terminar y checkpoint de sesión'
   assert.ok(s2.systemMessage && !s2.decision, 'mismo contenido: avisa y deja terminar');
   assert.match(s2.systemMessage, /Sin cambios desde la última verificación/);
 
-  const ses = fs.readFileSync(path.join(dir, '.sdd/memoria/sesion.md'), 'utf8');
+  const ses = fs.readFileSync(memFile(SDD_HOME, dir, 'sesion.md'), 'utf8');
+  assert.ok(!fs.existsSync(path.join(dir, '.sdd/memoria')), 'la memoria no queda en el repo');
   assert.match(ses, /^Proyecto: /);
   assert.match(ses, /harness:inicio/);
   assert.match(ses, /src\/conf\.json/);

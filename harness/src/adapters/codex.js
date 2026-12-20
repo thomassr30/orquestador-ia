@@ -3,7 +3,7 @@
 // Diferencias: PreToolUse no admite "ask" (se confirma en el chat) y cubre Bash, apply_patch y MCP.
 const { resolveRoot, toText, lastFromTranscript, normalizeTool, json, registrados } = require('./common');
 
-const EVENTS = { SessionStart: 'session', UserPromptSubmit: 'prompt', PreToolUse: 'pre', PostToolUse: 'post', Stop: 'stop', PreCompact: 'compact' };
+const EVENTS = { SessionStart: 'session', UserPromptSubmit: 'prompt', PreToolUse: 'pre', PermissionRequest: 'permission', PostToolUse: 'post', Stop: 'stop', PreCompact: 'compact' };
 
 function parse(native, input) {
   const event = EVENTS[native];
@@ -28,6 +28,11 @@ function format(native, r, ev) {
   if (native === 'PreToolUse' && r.decision) {
     return { stdout: json({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: r.reason } }) };
   }
+  // PermissionRequest: Codex iba a mostrar su diálogo. allow lo evita; deny lo rechaza; sin decisión, pregunta Codex.
+  if (native === 'PermissionRequest' && r.permiso) {
+    const decision = r.permiso === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: r.reason };
+    return { stdout: json({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }) };
+  }
   if (native === 'PostToolUse' && r.feedback) return { stdout: json({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: r.feedback } }) };
   if (native === 'Stop') {
     if (r.block) return { stdout: json({ decision: 'block', reason: r.block }) };
@@ -46,7 +51,7 @@ const capacidades = {
   bloqueoPrevio: 'parcial', aprobacion: 'chat', finDeTurno: 'bloquea', compactacion: 'reinyecta', resultados: 'ediciones', sesion: 'si', consumo: 'no_disponible', aislamiento: 'desconocido',
   notas: {
     bloqueoPrevio: 'PreToolUse → permissionDecision deny (codex.js:29), pero el hook cubre Bash, apply_patch y MCP (codex.js:3); Codex no ejecuta hooks nuevos hasta aprobarlos en /hooks (install.js:360)',
-    aprobacion: 'sin "ask" en PreToolUse: deny + confirmación en el chat ligada a la acción (codex.js:12, codex.js:29); git de escritura lo confirma Codex con sus reglas "prompt" (codex.js:12 nativeGitAsk, hooks-config.js:95)',
+    aprobacion: 'sin "ask" en PreToolUse: deny + confirmación en el chat ligada a la acción (codex.js:12, codex.js:29); PermissionRequest aprueba sin diálogo las ediciones que el harness valida (core.js onPermission); git de escritura lo confirma Codex con sus reglas "prompt" (codex.js:12 nativeGitAsk, hooks-config.js:95)',
     finDeTurno: 'Stop → decision block (codex.js:33)',
     compactacion: 'SessionStart con matcher compact recibe el contexto de nuevo (hooks-config.js:28, codex.js:36-37)',
     resultados: 'PostToolUse solo en apply_patch|Edit|Write (hooks-config.js:31)',

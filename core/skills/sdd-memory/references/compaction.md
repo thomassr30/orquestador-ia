@@ -18,4 +18,4 @@
 1. `node "{{SDD_HOME}}/bin/sdd-memory.js" stats`.
 2. Preparar la versión compactada en memoria de trabajo (no escribir aún).
 3. Mostrar al usuario: líneas antes → después por archivo, qué se fusionó, qué se archivó, qué se eliminó y por qué.
-4. Tras su "sí": escribir los archivos. (La versión anterior queda en git si `.sdd/` está versionado; si no, guardar copia en `.sdd/memoria/.respaldo/AAAA-MM-DD/`.)
+4. Tras su "sí": escribir los archivos. (Antes, guardar copia con `node "{{SDD_HOME}}/bin/sdd-memory.js" backup`, que la deja en `<memoria>/.respaldo/AAAA-MM-DD/`.)

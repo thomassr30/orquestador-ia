@@ -7,5 +7,5 @@ description: Retoma un cambio SDD pendiente desde su última fase. Usar cuando e
 Argumentos: $ARGUMENTS
 
 1. Carga `sdd-orchestrator`.
-2. Lee `.sdd/memoria/sesion.md` y `MEMORIA.md` (y la conversación actual si sigue disponible). Si el usuario usó el modo registro, también `changes/<id>/state.json`.
+2. Lee `<memoria>/sesion.md` y `MEMORIA.md` (y la conversación actual si sigue disponible). Si el usuario usó el modo registro, también `changes/<id>/state.json`.
 3. Resume en pocas líneas dónde quedó el trabajo y continúa.

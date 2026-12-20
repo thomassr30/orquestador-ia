@@ -29,6 +29,8 @@ function codex(home) {
     SessionStart: [{ matcher: 'startup|resume|clear|compact', hooks: [h('SessionStart', 15)] }],
     UserPromptSubmit: [{ hooks: [h('UserPromptSubmit', 10)] }],
     PreToolUse: [{ matcher: 'Bash|apply_patch|Edit|Write|spawn_agent|Agent|web_search|web_fetch|mcp__.*', hooks: [h('PreToolUse', 15, { statusMessage: 'Harness SDD: revisando permisos' })] }],
+    // Solo ediciones: una edición validada no muestra el diálogo de Codex (comandos y MCP siguen preguntando)
+    PermissionRequest: [{ matcher: 'apply_patch|Edit|Write', hooks: [h('PermissionRequest', 15)] }],
     PostToolUse: [{ matcher: 'apply_patch|Edit|Write', hooks: [h('PostToolUse', 30)] }],
     Stop: [{ hooks: [h('Stop', 900, { statusMessage: STOP_MSG })] }],
     PreCompact: [{ hooks: [h('PreCompact', 15)] }],
@@ -115,19 +117,20 @@ function ownScriptPerms(home) {
   const userOnly = s => `${call('sdd-harness.js')} ${s}`;
   // Codex compara tokens (sin comillas); en Windows el agente puede escribir la ruta con barras invertidas.
   const tokens = f => [...new Set([`${home}/bin/${f}`, `${home.replace(/\//g, '\\')}\\bin\\${f}`])];
+  // «sdd …» (comando corto, cli/sdd.js) tiene los mismos permisos que «node …/sdd-harness.js …»
   return {
-    claude: { allow: R.OWN_SCRIPTS.map(f => `Bash(${call(f)}:*)`), ask: R.HARNESS_USER_ONLY.map(s => `Bash(${userOnly(s)}:*)`) },
+    claude: { allow: [...R.OWN_SCRIPTS.map(f => `Bash(${call(f)}:*)`), 'Bash(sdd:*)'], ask: R.HARNESS_USER_ONLY.flatMap(s => [`Bash(${userOnly(s)}:*)`, `Bash(sdd ${s}:*)`]) },
     codex: {
-      allow: [['node', R.OWN_SCRIPTS.flatMap(tokens)]],
-      prompt: R.HARNESS_USER_ONLY.map(s => ['node', tokens('sdd-harness.js'), ...s.split(' ')]),
+      allow: [['node', R.OWN_SCRIPTS.flatMap(tokens)], ['sdd']],
+      prompt: R.HARNESS_USER_ONLY.flatMap(s => [['node', tokens('sdd-harness.js'), ...s.split(' ')], ['sdd', ...s.split(' ')]]),
     },
     // OpenCode: gana la última regla que coincide → primero lo permitido, después las excepciones del usuario.
-    opencode: [...R.OWN_SCRIPTS.map(f => [`${call(f)}*`, 'allow']), ...R.HARNESS_USER_ONLY.map(s => [`${userOnly(s)}*`, 'ask'])],
+    opencode: [...R.OWN_SCRIPTS.map(f => [`${call(f)}*`, 'allow']), ['sdd *', 'allow'], ...R.HARNESS_USER_ONLY.flatMap(s => [[`${userOnly(s)}*`, 'ask'], [`sdd ${s}*`, 'ask']])],
     // Gemini CLI: tools.allowed saltea la confirmación por prefijo del comando. Lo de HARNESS_USER_ONLY lo bloquea el
     // hook BeforeTool del harness (el agente no puede aprobar ni aceptar por el usuario).
-    gemini: R.OWN_SCRIPTS.map(f => `run_shell_command(${call(f)})`),
+    gemini: [...R.OWN_SCRIPTS.map(f => `run_shell_command(${call(f)})`), 'run_shell_command(sdd)'],
     // Cursor y VS Code Copilot guardan la lista en su propia configuración: el instalador solo indica qué agregar.
-    prefijos: R.OWN_SCRIPTS.map(call),
+    prefijos: [...R.OWN_SCRIPTS.map(call), 'sdd'],
   };
 }
 

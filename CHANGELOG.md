@@ -2,6 +2,45 @@
 
 ## Sin publicar
 
+### Deshacer solo lo de la IA, por tarea o por archivos, sin perder tus cambios (A08)
+- **El problema:** `deshacer` devolvía los archivos enteros al punto de antes del turno. Si después editaste a mano alguno de esos archivos, tus cambios se perdían también, y no había forma de deshacer una sola tarea.
+- **Ahora:** al terminar cada turno que modificó archivos se guarda también cómo quedaron (`refs/despues/<id>` en el almacén interno). Con `deshacer --tarea T-01` (los archivos que declara la tarea, desde que empezó) o `deshacer --solo a.js,src/` se quita solo el cambio de la IA: si el archivo sigue como lo dejó la IA vuelve al estado anterior; si lo editaste después, el cambio de la IA se aplica al revés con una fusión de 3 vías (`git merge-file`) y lo tuyo se conserva. Varios turnos se deshacen del más reciente al más antiguo.
+- **Si se pisan:** cuando tus cambios y los de la IA tocan las mismas líneas, el archivo es binario o lo borraste, ese archivo no se toca y se indica por qué. Siempre hay vista previa (s/N en la terminal o `--confirmar`) y se guarda el estado actual para rehacer.
+- **Límite:** solo funciona con turnos guardados desde esta versión; los anteriores siguen con `deshacer` completo.
+
+### Comandos compuestos: se juzga lo que realmente se ejecuta
+- `xargs <cmd>`, `find … -exec/-execdir/-ok <cmd>` y `find … -delete` se clasifican por el comando interno (`xargs rm` o `find -delete` piden confirmación crítica como `rm`). Pasar texto por una tubería a un intérprete (`… | sh`, `bash`, `pwsh`, `cmd`…) pide confirmación crítica: ejecuta como comandos lo que recibe. Antes estos casos podían pasar como lectura.
+
+### Comando corto `sdd` y confirmación s/N en la terminal
+- **`sdd <subcomando>`** equivale a `node "~/.sdd-orquestador/bin/sdd-harness.js" <subcomando>` en Windows, macOS y Linux. El instalador copia `cli/` a `~/.sdd-orquestador/cli` y lo registra con `npm install -g` (npm crea `sdd.cmd` en Windows y el enlace en macOS/Linux). El lanzador solo carga la copia instalada. Si ya hay otro `sdd` en el PATH o npm no puede instalar global, se avisa y no se toca nada; `--no-cli` lo omite y la desinstalación lo quita.
+- **Mismos permisos que el comando largo:** la política evalúa `sdd …` (y `sdd.cmd …`) exactamente como `node …/sdd-harness.js …`: lo crítico sigue pidiendo confirmación y lo que decide el usuario (aprobar, aceptar, apagar…) sigue negado a la IA. Se agregan las reglas nativas equivalentes en Claude Code, Codex, OpenCode y Gemini CLI, y el prefijo para Cursor y Copilot.
+- **s/N en vez de `--confirmar`:** `perfil aplicar <nombre>` y `deshacer` muestran la vista previa y, si los ejecutas en una terminal interactiva, preguntan «(s/N)». Sin terminal (cuando los ejecuta la IA) o con variables de una herramienta de IA, no preguntan y siguen exigiendo `--confirmar`.
+- Los scripts propios se reconocen también con un `SDD_HOME` propio (antes solo bajo `~/.sdd-orquestador`).
+
+### Varios trabajos por proyecto, uno por conversación
+- **El problema:** el trabajo verificable era un único `trabajo.json` por proyecto. Dos conversaciones en el mismo repo compartían plan y tareas, el «trabajo plan» de la segunda quedaba como propuesta sobre el de la primera y los sensores de una contaban como intentos de la otra (y podían bloquear sus tareas por «sin progreso»).
+- **Ahora:** cada trabajo vive en `estado/<proyecto>/trabajos/<id>.json` y cada sesión queda vinculada al suyo. Un plan desde una conversación sin trabajo propio crea uno nuevo. Los resultados de los sensores solo cuentan en el trabajo de su sesión.
+- **Tras /clear o en otra conversación:** si hay un único trabajo abierto y es de otra sesión, se muestra en el contexto (no se pierde), pero no se modifica hasta vincularlo con `trabajo usar <id>`. Con varios abiertos se listan. Nuevos comandos: `trabajo listar`, `trabajo usar <id>` y la opción `--trabajo <id>` en todos los subcomandos.
+- **Migración:** el `trabajo.json` anterior pasa a `trabajos/` la primera vez (queda una copia como `trabajo.json.migrado`). Si está dañado, se informa como antes y nunca se da por bueno.
+
+### Una aprobación por plan también en Codex, y los borrados ya no pasan como ediciones (E2, primera parte)
+- **Medición (A02, simulada con los payloads nativos):** con el plan aprobado una vez, 30 cambios y 15 altas dan 45 `allow` en Claude Code. En Codex, PreToolUse no puede devolver `allow` sin reescribir ni `ask` (cualquier decisión se envía como `deny`), así que el harness no opinaba y Codex decidía por su cuenta.
+- **Codex PermissionRequest:** se registra solo para `apply_patch|Edit|Write`. Cuando Codex está por mostrar su diálogo para una edición, el harness la evalúa con los mismos controles que PreToolUse: si la valida (plan aprobado, dentro del proyecto, sin secretos ni reglas violadas) la aprueba sin diálogo; si la rechazaría, la rechaza; si es crítica, deja que pregunte Codex. Comandos, MCP y red siguen con la aprobación normal de Codex.
+- **Borrados:** `*** Delete File` en un parche y las herramientas `delete`/`delete_file` se marcan como borrado y piden confirmación crítica por archivo, igual que `rm`. Antes se aprobaban como una edición más. Un alta o un cambio en el mismo parche sigue siendo automático.
+- **Sin comprobar en clientes reales:** que Codex no muestre su diálogo tras el `allow` de PermissionRequest y que Claude Code no pregunte por cada `Write` (A17).
+
+### La memoria del proyecto sale del repositorio (E1)
+- **El problema:** al cerrar o compactar una sesión, el harness escribía `.sdd/memoria/sesion.md` dentro del proyecto, y las instrucciones pedían a la IA mantener ahí la memoria. Cada repo terminaba con una carpeta `.sdd/` del orquestador.
+- **Ahora:** la memoria vive en `~/.sdd-orquestador/proyectos/<id>/memoria/` (bajo `SDD_HOME` si está definido), una carpeta por proyecto con el mismo id que el estado (hash de la ruta). `proyecto.json` anota a qué ruta corresponde. Lo usan el contexto al iniciar y tras compactar, el checkpoint de sesión, `sdd-memory.js` (nuevo `ruta`), el mapa del espacio de trabajo, `sdd-workspace.js` y `doctor`.
+- **Migración sin pérdida:** si el proyecto tiene una `.sdd/memoria/` antigua, se copia la primera vez que hace falta (carpeta temporal + rename). El original no se borra.
+- **Permisos:** la IA lee y edita la memoria externa sin diálogo (con el control de secretos de siempre); el resto de `~/.sdd-orquestador` sigue protegido. Escribir en `.sdd/memoria` del repo se rechaza con la ruta correcta. En Claude Code (macOS y Linux) el instalador agrega `Read` y `Edit` para esa carpeta.
+- **Instrucciones:** reglas globales, agentes y skills hablan de `<memoria>` (la ruta exacta llega en el contexto SDD) en vez de `.sdd/memoria/`.
+- **Límites:** la memoria ya no se comparte por git con el equipo. Un worktree o una copia movida de lugar empiezan con memoria propia. `.sdd/harness.json` y `.sdd/workspace.json` siguen en el repo: son configuración del equipo.
+
+### Los sensores ya no dan por verificado lo que no probaron
+- **Lotes completos (A06):** las rutas para eslint, vitest, jest y los comandos con `{archivos}` se cortaban en 40, o en 10 si eran largas, sin avisar; Go se cortaba en 30 paquetes. Ahora se reparten en lotes (40 archivos o 6000 caracteres; 30 paquetes en Go) y se ejecutan todos. Un lote que falla hace fallar el control.
+- **Cero pruebas no es aprobado (A07):** un control `tests` que sale con código 0 sin haber ejecutado ninguna prueba (`--passWithNoTests`, suite vacía, `[no test files]`) queda «no verificado». Se lee el recuento de node --test, jest, vitest, mocha, karma, jasmine y go test. Si la salida no trae recuento, se aprueba por el código, con el aviso «no se pudo leer cuántas pruebas corrieron».
+
 ### Confirmaciones solo para lo crítico
 - **El síntoma:** en un proyecto multi-repo con worktrees se acumularon más de 750 pedidos de confirmación (en dos archivos de registro de eventos), la mayoría por acciones rutinarias:
   - ~390 por git local (`add`, `fetch`, `stash`…);

@@ -9,6 +9,7 @@
 // cercano que lo contiene: su memoria, sus reglas, sus sensores y sus puntos de restauración son los de ese proyecto.
 // Por defecto recorre todos los niveles de carpetas; los topes se ajustan en .sdd/harness.json → espacio.
 const fs = require('fs');
+const MD = require('./memdir');
 const path = require('path');
 const { isInside, relPosix, shortHash } = require('./util');
 const { STATE_DIR, fwd } = require('./paths');
@@ -39,7 +40,7 @@ function markersIn(dir, list) {
   const names = new Set(list.map(e => e.name));
   const found = MARKERS.filter(m => names.has(m));
   for (const e of list) if (MARKER_EXT.test(e.name)) found.push(e.name);
-  if (names.has('.sdd') && (fs.existsSync(path.join(dir, '.sdd', 'memoria')) || fs.existsSync(path.join(dir, '.sdd', 'harness.json')))) found.push('.sdd');
+  if ((names.has('.sdd') && (fs.existsSync(path.join(dir, '.sdd', 'memoria')) || fs.existsSync(path.join(dir, '.sdd', 'harness.json')))) || MD.has(dir)) found.push('.sdd');
   return found;
 }
 
@@ -76,7 +77,7 @@ function stackOf(dir, markers) {
 /** Descripción corta: primera línea útil de la memoria o la descripción del package.json. */
 function describe(dir) {
   try {
-    const lines = fs.readFileSync(path.join(dir, '.sdd', 'memoria', 'MEMORIA.md'), 'utf8').split(/\r?\n/).map(l => l.trim());
+    const lines = fs.readFileSync(path.join(MD.dir(dir), 'MEMORIA.md'), 'utf8').split(/\r?\n/).map(l => l.trim());
     const l = lines.find(x => x && !x.startsWith('#') && !x.startsWith('<!--') && !/^[-*|>]?\s*$/.test(x));
     if (l) return l.replace(/^[-*>]\s*/, '').replace(/\*\*/g, '').slice(0, 90);
   } catch { /* sin memoria */ }
@@ -94,7 +95,7 @@ function projectInfo(dir, markers, base) {
     rel: relPosix(base, dir) || '.',
     stack: stackOf(dir, markers),
     git: markers.includes('.git'),
-    memoria: fs.existsSync(path.join(dir, '.sdd', 'memoria', 'MEMORIA.md')),
+    memoria: MD.has(dir),
     config: fs.existsSync(path.join(dir, '.sdd', 'harness.json')),
     descripcion: describe(dir),
     skills: sk.skills.map(s => s.colision ? `${s.nombre} ⚠` : s.nombre),
@@ -165,7 +166,7 @@ function detect(root, lim = limits(root)) {
   const seen = new Set();
   const unique = proyectos.filter(p => { const k = p.ruta.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
   // Memoria del espacio: la de la carpeta común del workspace, o la de la raíz si es una carpeta contenedora
-  const espacio = comun && fs.existsSync(path.join(comun, '.sdd', 'memoria')) ? comun : null;
+  const espacio = comun && MD.exists(comun) ? comun : null;
   return { raiz: r, carpetas: [r, ...extra], fuentes, espacio, proyectos: unique, recortado: proyectos.length >= MAX_PROJECTS || budget.dirs >= lim.maxCarpetas,
     limites: { profundidad: lim.profundidad, maxCarpetas: lim.maxCarpetas }, en: Date.now() };
 }

@@ -12,7 +12,7 @@ Carga antes `design-quality` (y `mobile-design` si es mobile). Lo que entrega Fi
 
 ## 1. Antes de leer
 1. **Enlace**: `figma.com/design/<fileKey>/<nombre>?node-id=<a>-<b>` → fileKey y nodeId `<a>:<b>`. En `/branch/<branchKey>/` usa branchKey; `/board/` es FigJam (`get_figjam`); `/make/` es Figma Make.
-2. **Sin enlace** («según el Figma»): busca el archivo en `.sdd/memoria/temas/diseno.md` → «Fuente de diseño» y pide el enlace del frame concreto. Sin `node-id` no leas: pide el enlace del frame (clic derecho → *Copy link to selection*).
+2. **Sin enlace** («según el Figma»): busca el archivo en `<memoria>/temas/diseno.md` → «Fuente de diseño» y pide el enlace del frame concreto. Sin `node-id` no leas: pide el enlace del frame (clic derecho → *Copy link to selection*).
 3. **MCP disponible**: si no hay herramientas `figma` o piden iniciar sesión, detente y explica cómo activarlo (`node install.js --mcp=figma` + inicio de sesión; README → «Servidores MCP»). Nunca adivines el diseño por el nombre del frame.
 4. **Sesión y guía oficial**: `create_session` con el fileKey y una descripción corta; carga la guía de Figma (skill `/figma-design-to-code` o el recurso `skill://figma/figma-design-to-code/SKILL.md`) antes de `get_design_context`, y pasa `skillNames` como pide.
 

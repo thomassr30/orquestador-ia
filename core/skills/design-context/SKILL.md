@@ -5,8 +5,8 @@ description: Crea o actualiza el contexto de diseño durable del proyecto en la 
 # Contexto de diseño
 
 Archivos (en la memoria del proyecto, se leen solo en tareas de UI):
-- `.sdd/memoria/temas/producto.md`
-- `.sdd/memoria/temas/diseno.md`
+- `<memoria>/temas/producto.md`
+- `<memoria>/temas/diseno.md`
 Si el proyecto ya tiene `PRODUCT.md` / `DESIGN.md` (formato Impeccable u otro), úsalos como fuente y enlázalos desde la memoria en vez de duplicarlos.
 
 ## producto.md (lee el proyecto ANTES de preguntar)

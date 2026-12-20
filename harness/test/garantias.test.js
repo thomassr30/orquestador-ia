@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { project, tmp, REPO } = require('./helpers');
+const { project, tmp, REPO, memFile } = require('./helpers');
 process.env.SDD_HOME = tmp('sdd-home-');
 const core = require('../src/core');
 const S = require('../src/state');
@@ -322,5 +322,5 @@ test('MEM-1: un secreto en el pedido no llega al estado ni a sesion.md', async (
   await E(d, 's', 'stop', { lastMessage: 'Listo.' });
   const leak = new RegExp(FAKE_GH.slice(0, 12));
   assert.doesNotMatch(JSON.stringify(S.readState(d, 's')), leak);
-  assert.doesNotMatch(fs.readFileSync(path.join(d, '.sdd', 'memoria', 'sesion.md'), 'utf8'), leak);
+  assert.doesNotMatch(fs.readFileSync(memFile(process.env.SDD_HOME, d, 'sesion.md'), 'utf8'), leak);
 });

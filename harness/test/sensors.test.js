@@ -212,3 +212,63 @@ test('mapLimit: respeta el tope de tareas a la vez y devuelve en el orden de ent
   for (const l of [0, -3, undefined, NaN, 'x']) assert.deepStrictEqual(await mapLimit([1, 2], l, async n => n), [1, 2], String(l));
   assert.deepStrictEqual(await mapLimit([], 2, async n => n), []);
 });
+
+test('A06: los archivos van en lotes y ninguno se omite (antes se cortaba en 40, o en 10 con rutas largas)', () => {
+  const { fileBatches } = require('../src/sensors');
+  const cortos = Array.from({ length: 45 }, (_, i) => `src/m/a${i}.ts`);
+  const largos = cortos.map(f => `src/${'x'.repeat(155)}/${path.basename(f)}`);
+  for (const files of [cortos, largos]) {
+    const lotes = fileBatches(files);
+    const todos = lotes.flatMap(l => l.match(/"[^"]+"/g).map(q => q.slice(1, -1)));
+    assert.deepStrictEqual(todos, files, 'la unión de los lotes es el conjunto completo, en orden');
+    for (const l of lotes) assert.ok(l.length <= 6000, 'cada lote respeta el tope de caracteres');
+  }
+  assert.strictEqual(fileBatches(cortos).length, 2);
+  assert.ok(fileBatches(largos).length >= 2);
+  // Una ruta más larga que el tope no se descarta: va sola en su lote
+  assert.deepStrictEqual(fileBatches([`a/${'y'.repeat(7000)}.ts`, 'b.ts']).length, 2);
+
+  // vitest y jest reciben todos los lotes
+  const vi = project({ 'package.json': JSON.stringify({ scripts: { test: 'vitest' } }) });
+  const t = detect(vi, vi, cortos).tests;
+  assert.strictEqual(t.lotes.length, 2);
+  assert.ok(t.lotes.every(c => c.startsWith('npx --no-install vitest related --run --passWithNoTests ')));
+  assert.strictEqual(t.cmd, t.lotes[0]);
+  // Pocos archivos: un solo comando, sin lotes
+  assert.strictEqual(detect(vi, vi, ['src/a.ts']).tests.lotes, undefined);
+});
+
+test('A06: un comando configurado con {archivos} corre todos los lotes y falla si falla cualquiera', async () => {
+  const files = Array.from({ length: 45 }, (_, i) => `src/a${i}.js`);
+  const dir = project(Object.fromEntries(files.map(f => [f, ''])));
+  fs.writeFileSync(path.join(dir, 'cuenta.js'), "require('fs').appendFileSync('vistos.txt', process.argv.slice(2).join('\\n') + '\\n'); if (process.argv.includes('src/a44.js')) { console.log('FAIL src/a44.js'); process.exit(1); }");
+  const c = cfg({ alTerminar: ['lint'], comandos: { lint: 'node cuenta.js {archivos}' } });
+  const run = await runSensors(dir, files, c);
+  const vistos = fs.readFileSync(path.join(dir, 'vistos.txt'), 'utf8').trim().split('\n');
+  assert.deepStrictEqual(vistos.sort(), [...files].sort(), 'los 45 archivos llegaron al control');
+  assert.strictEqual(run.results[0].estado, 'fallido', 'la falla del segundo lote cuenta');
+  assert.match(summarize(run, 45), /FAIL src\/a44\.js/);
+});
+
+test('A07: cero pruebas ejecutadas con código 0 queda «no verificado», nunca aprobado', async () => {
+  const { testsRun } = require('../src/sensors');
+  const cero = ['# tests 0\n# pass 0', 'ℹ tests 0\nℹ pass 0', 'No tests found, exiting with code 0', 'No test files found, exiting with code 0',
+    'Tests:       0 total', '  0 passing (2ms)', 'Executed 0 of 0 SUCCESS', '0 specs, 0 failures', '?   \tej/pkg\t[no test files]',
+    'ok  \tej/pkg\t0.01s [no tests to run]'];
+  for (const o of cero) assert.strictEqual(testsRun(o), 0, o);
+  const alguna = ['# tests 3\n# pass 3', 'Tests:       5 passed, 5 total', '      Tests  4 passed (4)', '  7 passing (1s)',
+    'Executed 5 of 5 SUCCESS', '3 specs, 0 failures', 'ok  \tej/pkg\t0.02s', 'ok  \tej/pkg\t(cached)', '# tests 0\n# tests 2'];
+  for (const o of alguna) assert.strictEqual(testsRun(o), 1, o);
+  assert.strictEqual(testsRun('listo'), null, 'sin recuento legible');
+
+  const dir = project({ 'src/a.js': '' });
+  const vacio = await runSensors(dir, ['src/a.js'], cfg({ alTerminar: ['tests'], comandos: { tests: 'node -e "console.log(\'# tests 0\')"' } }));
+  assert.strictEqual(vacio.results[0].estado, 'no_verificado');
+  assert.match(vacio.results[0].motivo, /0 pruebas/);
+  assert.strictEqual(vacio.ok, false, 'tests es obligatorio por defecto: el resultado no se aprueba');
+  const real = await runSensors(dir, ['src/a.js'], cfg({ alTerminar: ['tests'], comandos: { tests: 'node -e "console.log(\'# tests 2\')"' } }));
+  assert.strictEqual(real.results[0].estado, 'aprobado');
+  const mudo = await runSensors(dir, ['src/a.js'], cfg({ alTerminar: ['tests'], comandos: { tests: 'node -e "0"' } }));
+  assert.strictEqual(mudo.results[0].estado, 'aprobado');
+  assert.match(mudo.results[0].motivo, /no se pudo leer/);
+});

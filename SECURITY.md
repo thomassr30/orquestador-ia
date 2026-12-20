@@ -29,7 +29,7 @@ Versión 3.1.0. Este documento describe lo que el código del harness hace y lo 
 
 | Dónde | Qué |
 |---|---|
-| `.sdd/memoria/sesion.md` del proyecto | Bloque automático: estado del plan, archivos modificados, sensores y el pedido en curso (con secretos redactados). |
+| `~/.sdd-orquestador/proyectos/<id>/memoria/sesion.md` (fuera del repo) | Bloque automático: estado del plan, archivos modificados, sensores y el pedido en curso (con secretos redactados). |
 | `~/.sdd-orquestador/estado/<proyecto>/sesion-<id>.json` | Estado por sesión: GATE, archivos modificados, huellas de lo cambiado según git, última verificación, excepciones, aprobaciones (solo HMAC y etiqueta sin valores), el pedido en curso redactado (hasta 300 caracteres) y el inicio de tu último mensaje redactado (60 caracteres). En Cursor, además, el final del último mensaje del agente (hasta 2.000 caracteres) hasta que termina el turno. Junto a él: `.bak` (versión válida anterior), `.lock` (candado) y `.corrupto-<fecha>` (cuarentena). Los estados, sus respaldos y cuarentenas se borran a los 14 días. |
 | `~/.sdd-orquestador/estado/<proyecto>/eventos.jsonl` | Eventos estructurados: decisión, motivo propio del harness, etiqueta de la acción sin valores, huellas e ids. Sin prompts, argumentos ni contenido de archivos; los textos pasan por la redacción de secretos y se recortan a 300 caracteres. Rota al pasar 1 MB y conserva 5 archivos rotados. |
 | `~/.sdd-orquestador/estado/<proyecto>/trabajo.json` | Trabajo verificable: objetivo, requisitos, criterios, tareas, intentos, evidencias y decisiones (textos redactados y recortados). |

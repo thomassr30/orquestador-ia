@@ -48,7 +48,7 @@ test('si la memoria no se puede leer, el agente recibe qué hacer y no explora e
   try {
     const out = await E(d, 's', 'session', { source: 'startup' });
     assert.match(out.context, /No se pudo leer la memoria del proyecto \(EIO al leer la memoria\)/);
-    assert.match(out.context, /Lee \.sdd\/memoria\/MEMORIA\.md y sesion\.md/);
+    assert.match(out.context, /Lee MEMORIA\.md y sesion\.md de \S+\/proyectos\/[0-9a-f]+\/memoria/);
     assert.match(out.context, /no reconstruyas el contexto explorando todo el proyecto/);
   } finally { memory.contextBlock = real; }
 });

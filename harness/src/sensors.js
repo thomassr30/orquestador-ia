@@ -50,10 +50,27 @@ function packageManager(root, dir) {
 const runScript = (pm, s) => (pm === 'npm' ? `npm run ${s}` : pm === 'yarn' ? `yarn ${s}` : `${pm} run ${s}`);
 const localBin = (root, dir, name) => !!findUp(root, dir, [path.join('node_modules', '.bin', IS_WIN ? `${name}.cmd` : name)]);
 
-/** Lista de archivos para la línea de comandos (con tope para no exceder el límite de Windows). */
-function fileArgs(files, max = 40) {
-  const list = files.slice(0, max).map(quote).join(' ');
-  return list.length > 6000 ? files.slice(0, 10).map(quote).join(' ') : list;
+/**
+ * Reparte los archivos en lotes para la línea de comandos. Nunca se omite ninguno (antes se cortaba en 40, o en 10
+ * con rutas largas, sin avisar): cada lote respeta un tope de archivos y de caracteres (límite de Windows). Una ruta
+ * que por sí sola pasa el tope va sola en su lote.
+ */
+function fileBatches(files, { max = 40, maxChars = 6000, fmt = quote } = {}) {
+  const out = [];
+  let cur = []; let len = 0;
+  for (const f of files) {
+    const q = fmt(f);
+    if (cur.length && (cur.length >= max || len + q.length + 1 > maxChars)) { out.push(cur); cur = []; len = 0; }
+    cur.push(q); len += q.length + 1;
+  }
+  if (cur.length) out.push(cur);
+  return out.map(b => b.join(' '));
+}
+
+/** Un comando por lote: {cmd} con el primero y, si hay más de uno, {lotes} con todos (se ejecutan en orden). */
+function batched(files, make, opts) {
+  const cmds = fileBatches(files, opts).map(make);
+  return cmds.length > 1 ? { cmd: cmds[0], lotes: cmds } : { cmd: cmds[0] };
 }
 
 // Formas que quedan observando cambios y no terminan solas: el harness las cortaría por tiempo, así que nunca
@@ -75,8 +92,8 @@ function testRunner(root, modRoot, { test, pm, js, angular }) {
   if (/\bng test\b/.test(test) && has('ng')) return { runner: 'angular/karma', cmd: `npx --no-install ng test --watch=false ${headless}`, scoped: false };
   if (/\bkarma\b/.test(test) && has('karma')) return { runner: 'karma', cmd: `npx --no-install karma start --single-run ${headless}`, scoped: false };
   if (angular && has('ng')) return { runner: 'angular/karma', cmd: `npx --no-install ng test --watch=false ${headless}`, scoped: false };
-  if (/\bvitest\b/.test(test)) return { runner: 'vitest', cmd: `npx --no-install vitest related --run --passWithNoTests ${fileArgs(js)}`, scoped: true };
-  if (/\bjest\b/.test(test)) return { runner: 'jest', cmd: `npx --no-install jest --ci --passWithNoTests --findRelatedTests ${fileArgs(js)}`, scoped: true };
+  if (/\bvitest\b/.test(test)) return { runner: 'vitest', ...batched(js, l => `npx --no-install vitest related --run --passWithNoTests ${l}`), scoped: true };
+  if (/\bjest\b/.test(test)) return { runner: 'jest', ...batched(js, l => `npx --no-install jest --ci --passWithNoTests --findRelatedTests ${l}`), scoped: true };
   if (/\bmocha\b/.test(test) && has('mocha')) return { runner: 'mocha', cmd: 'npx --no-install mocha', scoped: false };
   if (/\bjasmine\b/.test(test) && has('jasmine')) return { runner: 'jasmine', cmd: 'npx --no-install jasmine', scoped: false };
   // Script propio: sirve tal cual, salvo que quede observando cambios.
@@ -94,7 +111,7 @@ function testRunner(root, modRoot, { test, pm, js, angular }) {
     const js = relFiles.filter(f => JS_EXT.test(f));
     const eslintCfg = findUp(root, modRoot, ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts', 'eslint.config.mts',
       '.eslintrc', '.eslintrc.js', '.eslintrc.cjs', '.eslintrc.json', '.eslintrc.yml', '.eslintrc.yaml']) || (pkg.eslintConfig ? 'pkg' : null);
-    if (js.length && eslintCfg && localBin(root, modRoot, 'eslint')) out.lint = { cmd: `npx --no-install eslint --no-error-on-unmatched-pattern ${fileArgs(js)}`, scoped: true };
+    if (js.length && eslintCfg && localBin(root, modRoot, 'eslint')) out.lint = { ...batched(js, l => `npx --no-install eslint --no-error-on-unmatched-pattern ${l}`), scoped: true };
     else if (scripts.lint && js.length) out.lint = { cmd: runScript(pm, 'lint'), scoped: false };
     const ts = relFiles.filter(f => TS_EXT.test(f));
     const tcScript = ['typecheck', 'type-check', 'check-types', 'tsc'].find(s => scripts[s]);
@@ -117,10 +134,11 @@ function testRunner(root, modRoot, { test, pm, js, angular }) {
   if (exists(path.join(modRoot, 'go.mod'))) {
     const pkgs = [...new Set(relFiles.filter(f => f.endsWith('.go')).map(f => { const d = path.posix.dirname(f); return d === '.' ? '.' : `./${d}`; }))];
     if (pkgs.length && hasCommand('go')) {
-      const list = pkgs.slice(0, 30).join(' ');
-      out.tipos = { cmd: `go vet ${list}`, scoped: true };
-      out.tests = { cmd: `go test ${list}`, scoped: true };
-      if (hasCommand('golangci-lint') && findUp(root, modRoot, ['.golangci.yml', '.golangci.yaml', '.golangci.toml', '.golangci.json'])) out.lint = { cmd: `golangci-lint run ${list}`, scoped: true };
+      // Antes se cortaba en 30 paquetes: ahora van todos, en lotes de 30.
+      const go = make => ({ ...batched(pkgs, make, { max: 30, fmt: x => x }), scoped: true });
+      out.tipos = go(l => `go vet ${l}`);
+      out.tests = go(l => `go test ${l}`);
+      if (hasCommand('golangci-lint') && findUp(root, modRoot, ['.golangci.yml', '.golangci.yaml', '.golangci.toml', '.golangci.json'])) out.lint = go(l => `golangci-lint run ${l}`);
     }
   }
   return out;
@@ -134,7 +152,11 @@ function plan(root, changed, cfg) {
   if (!files.length || !names.length) return [];
   const steps = [];
   for (const n of names) {
-    if (sc.comandos && sc.comandos[n]) steps.push({ nombre: n, cmd: String(sc.comandos[n]).replace(/\{archivos\}/g, fileArgs(files)), cwd: root, modulo: '.', scoped: true, files });
+    if (sc.comandos && sc.comandos[n]) {
+      const tpl = String(sc.comandos[n]);
+      const c = tpl.includes('{archivos}') ? batched(files, l => tpl.replace(/\{archivos\}/g, l)) : { cmd: tpl };
+      steps.push({ nombre: n, ...c, cwd: root, modulo: '.', scoped: true, files });
+    }
   }
   const pending = names.filter(n => !(sc.comandos && sc.comandos[n]));
   if (pending.length) {
@@ -142,7 +164,7 @@ function plan(root, changed, cfg) {
     for (const f of files) { const m = moduleRootFor(root, f); if (!groups.has(m)) groups.set(m, []); groups.get(m).push(f); }
     for (const [mod, gfiles] of groups) {
       const det = detect(root, mod, gfiles);
-      for (const n of pending) if (det[n]) steps.push({ nombre: n, cmd: det[n].cmd, runner: det[n].runner, scoped: det[n].scoped, cwd: mod, modulo: relPosix(root, mod), files: gfiles.map(f => relPosix(mod, path.resolve(root, f))) });
+      for (const n of pending) if (det[n]) steps.push({ nombre: n, cmd: det[n].cmd, ...(det[n].lotes ? { lotes: det[n].lotes } : {}), runner: det[n].runner, scoped: det[n].scoped, cwd: mod, modulo: relPosix(root, mod), files: gfiles.map(f => relPosix(mod, path.resolve(root, f))) });
     }
   }
   return steps;
@@ -185,6 +207,49 @@ function saveBaseline(root, data) {
  * (resultado.js): lo que no corrió o no se pudo atribuir queda «no_verificado» con su motivo, nunca aprobado.
  * @returns {Promise<{ran:boolean, estado:string, motivo:string, ok:boolean, results:object[]}>}
  */
+/**
+ * Ejecuta el control con todos sus lotes, en orden, y junta el resultado: el primer código distinto de 0 manda y
+ * su salida va primero. Cada lote tiene el tope de tiempo del control, sin pasar el plazo total de los sensores.
+ */
+async function runLotes(s, timeoutMs, deadline) {
+  const cmds = s.lotes || [s.cmd];
+  const t0 = Date.now();
+  let code = 0; let timedOut = false; let fallo = null;
+  const outs = [];
+  for (const cmd of cmds) {
+    const left = deadline - Date.now();
+    if (left <= 0) { timedOut = true; break; }
+    const r = await runShell(cmd, { cwd: s.cwd, timeoutMs: Math.min(timeoutMs, left) });
+    outs.push(r.output);
+    if (r.timedOut) { timedOut = true; break; }
+    if (r.code !== 0 && code === 0) { code = r.code; fallo = r.output; }
+  }
+  const output = fallo === null ? outs.join('\n') : [fallo, ...outs.filter(o => o !== fallo)].join('\n');
+  return { code, output, timedOut, ms: Date.now() - t0 };
+}
+
+// Recuento de pruebas en la salida de los runners conocidos. Solo importa si corrió alguna: 0, >0 o no se sabe.
+const TEST_COUNTS = [
+  /^\s*(?:#|ℹ)\s*tests\s+(\d+)\s*$/gim, // node --test (TAP y spec)
+  /^\s*Tests:\s.*?(\d+)\s+total/gim, // jest
+  /^\s*Tests\s+.*\((\d+)\)\s*$/gim, // vitest
+  /^\s*(\d+)\s+passing\b/gim, // mocha
+  /Executed\s+\d+\s+of\s+(\d+)/gi, // karma
+  /^\s*(\d+)\s+specs?\b/gim, // jasmine
+];
+const NO_TESTS = /No tests found|No test files found|\[no test files\]|\[no tests to run\]/i;
+const GO_RAN = /^ok\s+\S+\s+(?:[\d.]+s|\(cached\))(?![^\n]*no tests to run)/m;
+/** @returns {number|null} 0 si no corrió ninguna, 1 si corrió al menos una, null si la salida no lo dice. */
+function testsRun(output) {
+  const o = String(output || '');
+  let seen = false;
+  for (const re of TEST_COUNTS) {
+    for (const m of o.matchAll(re)) { seen = true; if (Number(m[1]) > 0) return 1; }
+  }
+  if (GO_RAN.test(o)) return 1;
+  return seen || NO_TESTS.test(o) ? 0 : null;
+}
+
 async function runSensors(root, changed, cfg) {
   const steps = plan(root, changed, cfg);
   const required = new Set(cfg.sensores.obligatorios || []);
@@ -195,7 +260,7 @@ async function runSensors(root, changed, cfg) {
   for (const s of steps) {
     const left = deadline - Date.now();
     if (left < 5000) { push(s, 'no_verificado', { motivo: 'sin tiempo: se agotó el presupuesto de los sensores' }); continue; }
-    const r = await runShell(s.cmd, { cwd: s.cwd, timeoutMs: Math.min(cfg.sensores.timeoutSeg * 1000, left) });
+    const r = await runLotes(s, cfg.sensores.timeoutSeg * 1000, deadline);
     if (r.code !== 0 && MISSING_TOOL.test(r.output.slice(0, 2000))) push(s, 'no_verificado', { motivo: 'herramienta no instalada o sin configurar', ms: r.ms });
     else if (r.timedOut) push(s, 'no_verificado', { motivo: `excedió ${Math.round(r.ms / 1000)} s`, ms: r.ms });
     else if (r.code !== 0 && !s.scoped && !mentionsAny(r.output, s.files)) {
@@ -206,6 +271,11 @@ async function runSensors(root, changed, cfg) {
       if (!known) push(s, 'no_verificado', { motivo: `errores en archivos no modificados; ${base.lb ? 'la línea base no tiene este control' : base.motivo}`, ms: r.ms, code: r.code, output: r.output });
       else if (!fresh.length) push(s, 'aprobado', { motivo: `sin errores nuevos respecto de la línea base (${String(base.lb.en).slice(0, 10)})`, ms: r.ms });
       else push(s, 'fallido', { motivo: `${fresh.length} error(es) nuevo(s) respecto de la línea base`, ms: r.ms, code: r.code, output: r.output, firma: failureSignature(r.output, s.cwd) });
+    } else if (r.code === 0 && s.nombre === 'tests') {
+      // Código 0 no basta: «--passWithNoTests» o una suite vacía también salen con 0 (A07).
+      const n = testsRun(r.output);
+      if (n === 0) push(s, 'no_verificado', { motivo: 'se ejecutaron 0 pruebas: ningún test cubre lo modificado', ms: r.ms, code: 0 });
+      else push(s, 'aprobado', { code: 0, ms: r.ms, ...(n === null ? { motivo: 'no se pudo leer cuántas pruebas corrieron' } : {}) });
     } else if (r.code === 0) push(s, 'aprobado', { code: 0, ms: r.ms });
     else push(s, 'fallido', { code: r.code, ms: r.ms, output: r.output, firma: failureSignature(r.output, s.cwd) });
   }
@@ -304,4 +374,4 @@ function quickCheck(abs) {
   return issues.length ? issues : null;
 }
 
-module.exports = { testRunner, runSensors, takeBaseline, validBaseline, errorLines, failureSignature, summarize, quickCheck, plan, detect, moduleRootFor, CODE_EXT, relevantLines };
+module.exports = { testRunner, testsRun, fileBatches, runSensors, takeBaseline, validBaseline, errorLines, failureSignature, summarize, quickCheck, plan, detect, moduleRootFor, CODE_EXT, relevantLines };

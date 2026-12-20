@@ -7,7 +7,7 @@ description: Configuración de servicios con HashiCorp Consul (KV por servicio y
 Aplica los principios de `devops-cicd`.
 
 ## Configuración en KV
-- Jerarquía documentada (ej. `config/<servicio>/<entorno>/…`) y registrada en memoria (`.sdd/memoria/temas/configuracion.md`) **solo con nombres de claves**, nunca valores.
+- Jerarquía documentada (ej. `config/<servicio>/<entorno>/…`) y registrada en memoria (`<memoria>/temas/configuracion.md`) **solo con nombres de claves**, nunca valores.
 - El tipo/interfaz de configuración en el código debe reflejar exactamente la estructura del KV; si cambia uno, se actualiza el otro y la memoria.
 - **Lectura al arrancar**: timeout y reintentos acotados; validar con esquema; si falta una clave obligatoria → terminar con error claro (clave esperada, ruta del KV, claves recibidas).
 - Cambios en caliente (watches/blocking queries) solo si el servicio está diseñado para recargar configuración de forma segura.

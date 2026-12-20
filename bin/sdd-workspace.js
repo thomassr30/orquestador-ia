@@ -4,6 +4,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const MD = require(path.join(__dirname, '..', 'harness', 'src', 'memdir'));
 const FILE = path.join(process.cwd(), '.sdd', 'workspace.json');
 const [cmd, ...a] = process.argv.slice(2);
 const load = () => { if (!fs.existsSync(FILE)) { console.error('No hay workspace. Crea con: init'); process.exit(1); } return JSON.parse(fs.readFileSync(FILE, 'utf8')); };
@@ -22,7 +23,7 @@ const cmds = {
     const w = load(); let ok = true;
     for (const r of w.repos) {
       const p = path.resolve(process.cwd(), r.ruta);
-      const exists = fs.existsSync(p), git = fs.existsSync(path.join(p, '.git')), mem = fs.existsSync(path.join(p, '.sdd', 'memoria', 'MEMORIA.md'));
+      const exists = fs.existsSync(p), git = fs.existsSync(path.join(p, '.git')), mem = MD.has(p);
       const c = r.contrato ? fs.existsSync(path.join(p, r.contrato)) : null;
       if (!exists) ok = false;
       console.log(`${exists ? '✓' : '✗'} ${r.nombre.padEnd(24)} ${exists ? '' : 'NO EXISTE '}${git ? 'git' : 'sin git'} · ${mem ? 'memoria' : 'sin memoria'}${c === null ? '' : c ? ' · contrato OK' : ' · contrato NO encontrado'}`);

@@ -20,7 +20,7 @@ Si los repos no están bajo una carpeta común ni en un `.code-workspace`, decl�
 ```
 Gestión: `node "{{SDD_HOME}}/bin/sdd-workspace.js" init|add <nombre> <ruta> <rol>|list|check`.
 - La IA debe tener acceso a todas las rutas (Claude Code: abrir en la carpeta raíz común o agregar directorios adicionales con `/add-dir`; en otras herramientas, abrir la carpeta padre).
-- Cada repo conserva su propia memoria (`.sdd/memoria/`); el workspace puede tener una memoria propia para lo transversal (contratos, dependencias entre servicios).
+- Cada repo conserva su propia memoria (`<memoria>/`, fuera del repo); el workspace puede tener una memoria propia para lo transversal (contratos, dependencias entre servicios).
 
 ## Flujo de un cambio multi-repo
 1. El explorer detecta el stack **por repo** (exploradores en paralelo, uno por repo).

@@ -265,4 +265,144 @@ function restore(root, ref) {
   return { punto: res.punto, restaurar: r.restaurar, quitar: r.quitar, quitados: r.quitados || [], rehacer: res.rehacer };
 }
 
-module.exports = { snapshot, list, preview, restore, find, dirFor, hasGit, isSlow, maintain, units, unitOf, snapshotUnits, turns, planUnits, restoreUnits, newId };
+
+// ---------- deshacer selectivo (por tarea o por rutas) sin perder cambios manuales ----------
+// Al terminar cada turno que modificó archivos se guarda también el estado "después" (refs/despues/<id>). Así cada
+// turno tiene un antes (P) y un después (A) y se puede quitar SOLO lo que hizo la IA: por archivo, si sigue igual a A
+// vuelve a P; si alguien lo editó después, se aplica al revés el cambio de la IA con una fusión de 3 vías
+// (git merge-file) y lo manual se conserva. Si los cambios se pisan, ese archivo no se toca y se informa.
+
+const os = require('os');
+
+function gitBuf(root, args, { timeout = 8000 } = {}) {
+  const dir = dirFor(root);
+  return spawnSync('git', ['--git-dir', dir, '--work-tree', path.resolve(root), '-c', 'core.autocrlf=false', '-c', 'safe.directory=*', ...args],
+    { cwd: path.resolve(root), timeout, windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: cleanEnv(dir) });
+}
+
+/** Guarda el estado "después" del turno `id` en cada unidad (sobrescribe si el turno siguió tras un bloqueo). */
+function snapshotAfter(us, id, { budgetMs = 8000, excluir = [] } = {}) {
+  const deadline = Date.now() + budgetMs; const hechos = [];
+  for (const u of us) {
+    const left = deadline - Date.now();
+    if (left < 300) break;
+    try {
+      if (!ensureRepo(u.dir, [...excluir, ...(u.excluir || [])])) continue;
+      const tree = currentTree(u.dir, Math.min(8000, left));
+      if (!tree) continue;
+      const c = git(u.dir, ['commit-tree', tree, '-m', `después de ${id}`]);
+      if (c.status !== 0) continue;
+      if (git(u.dir, ['update-ref', `refs/despues/${id}`, c.stdout.trim()]).status === 0) hechos.push(u.dir);
+      // Los "después" de puntos ya podados sobran
+      const vivos = new Set(list(u.dir).map(p => p.id));
+      const r = git(u.dir, ['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/despues/']);
+      for (const old of (r.stdout || '').split('\n').filter(Boolean)) if (!vivos.has(old)) git(u.dir, ['update-ref', '-d', `refs/despues/${old}`]);
+    } catch { /* no es crítico */ }
+  }
+  return { id, hechos };
+}
+
+/** Id de punto (hora local) para una fecha ISO: sirve para comparar con los ids de turno. */
+function idAt(iso) {
+  const d = new Date(iso); if (isNaN(d)) return null;
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}000`;
+}
+
+/** Contenido de un archivo en un árbol (Buffer) o null si no existe ahí. */
+function blobAt(dir, tree, file) {
+  const r = gitBuf(dir, ['cat-file', 'blob', `${tree}:${file}`]);
+  return r.status === 0 ? r.stdout : null;
+}
+const same = (a, b) => (a === null || b === null ? a === b : Buffer.compare(a, b) === 0);
+const isBinary = b => b !== null && b.subarray(0, 8000).includes(0);
+
+/** Quita de `cur` el cambio que hizo la IA (P→A) con una fusión de 3 vías. null si los cambios se pisan. */
+function reverse3(cur, A, P) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-deshacer-'));
+  try {
+    const f = n => path.join(tmp, n);
+    fs.writeFileSync(f('actual'), cur); fs.writeFileSync(f('ia'), A); fs.writeFileSync(f('antes'), P);
+    const r = spawnSync('git', ['merge-file', '-p', '-L', 'actual', '-L', 'ia', '-L', 'antes', f('actual'), f('ia'), f('antes')], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    return r.status === 0 ? r.stdout : null;
+  } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* temporal */ } }
+}
+
+/**
+ * Plan de deshacer selectivo.
+ * @param {{rutas?: string[], desde?: string, id?: string}} sel rutas (relativas a la raíz del espacio o absolutas;
+ *   una carpeta abarca su contenido), desde = id de turno mínimo, id = un solo turno
+ * @param {string} base carpeta contra la que se resuelven las rutas relativas
+ */
+function planSelective(us, sel = {}, base = us[0] && us[0].dir) {
+  if (!hasGit()) return { error: 'git no está disponible: los puntos de restauración necesitan git instalado.' };
+  const rutas = (sel.rutas || []).map(r => path.resolve(base, String(r)));
+  const match = abs => !rutas.length || rutas.some(r => r === abs || isInside(r, abs));
+  const repos = []; let turnos = 0; let sinDespues = 0;
+  for (const u of us) {
+    if (!fs.existsSync(path.join(dirFor(u.dir), 'HEAD'))) continue;
+    ensureRepo(u.dir, u.excluir);
+    const points = list(u.dir).filter(p => !REDO.test(p.etiqueta));
+    const ref = gitBuf(u.dir, ['for-each-ref', '--format=%(refname:lstrip=2) %(tree)', 'refs/despues/']);
+    const after = new Map(String(ref.stdout || '').split('\n').filter(Boolean).map(l => l.split(' ')));
+    // Turnos de esta unidad, del más reciente al más antiguo: P = punto con ese id; A = su "después"
+    const ts = points.filter(p => (!sel.id || p.id === sel.id || p.id.startsWith(sel.id)) && (!sel.desde || p.id >= sel.desde));
+    const pares = [];
+    for (const p of ts) { if (after.has(p.id)) pares.push({ id: p.id, P: p.tree, A: after.get(p.id) }); else sinDespues++; }
+    if (!pares.length) continue;
+    turnos = Math.max(turnos, pares.length);
+    const files = new Set();
+    for (const t of pares) {
+      if (t.P === t.A) continue;
+      const d = git(u.dir, ['diff', '--name-only', '--no-renames', '-z', t.P, t.A]);
+      for (const f of (d.stdout || '').split('\0').filter(Boolean)) if (match(path.resolve(u.dir, f))) files.add(f);
+    }
+    const cambios = []; const conflictos = [];
+    for (const f of [...files].sort()) {
+      const abs = path.resolve(u.dir, f);
+      if (!isInside(u.dir, abs)) continue;
+      let cur = fs.existsSync(abs) ? fs.readFileSync(abs) : null;
+      const orig = cur; let problema = null; let manual = false;
+      for (const t of pares) {
+        const A = blobAt(u.dir, t.A, f); const P = blobAt(u.dir, t.P, f);
+        if (same(A, P)) continue;
+        if (same(cur, A)) { cur = P; continue; }
+        if (same(cur, P)) continue; // ya estaba como antes
+        manual = true;
+        if (cur === null) { problema = 'lo borraste después de que la IA lo cambiara'; break; }
+        if (A === null || P === null) { problema = P === null ? 'la IA lo creó y después lo editaste' : 'la IA lo borró y después se volvió a crear'; break; }
+        if (isBinary(cur) || isBinary(A) || isBinary(P)) { problema = 'es binario y cambió después de la IA'; break; }
+        const m = reverse3(cur, A, P);
+        if (m === null) { problema = 'tus cambios y los de la IA tocan las mismas líneas'; break; }
+        cur = m;
+      }
+      if (problema) conflictos.push({ archivo: f, motivo: problema });
+      else if (!same(cur, orig)) cambios.push({ archivo: f, accion: cur === null ? 'quitar' : orig === null ? 'recuperar' : manual ? 'fusionar' : 'restaurar', contenido: cur });
+    }
+    if (cambios.length || conflictos.length) repos.push({ dir: u.dir, cambios, conflictos });
+  }
+  if (!turnos) return { error: sinDespues ? 'los turnos guardados no tienen registro de cómo quedaron al terminar (se guarda desde esta versión): usa deshacer sin --tarea/--solo.' : 'no hay turnos guardados que coincidan.' };
+  return { turnos, repos };
+}
+
+/** Aplica el plan selectivo; antes guarda el estado actual de los repos afectados (para rehacer). */
+function restoreSelective(us, sel = {}, base) {
+  const plan = planSelective(us, sel, base);
+  if (plan.error) return plan;
+  const touched = us.filter(u => plan.repos.some(r => r.dir === u.dir && r.cambios.length));
+  const antes = touched.length ? snapshotUnits(touched, 'antes de deshacer (selectivo)', { budgetMs: 120000 }) : { hechos: [] };
+  for (const r of plan.repos) {
+    r.aplicados = [];
+    for (const c of r.cambios) {
+      const abs = path.resolve(r.dir, c.archivo);
+      try {
+        if (c.contenido === null) fs.unlinkSync(abs);
+        else { fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, c.contenido); }
+        r.aplicados.push(c);
+      } catch (e) { r.conflictos.push({ archivo: c.archivo, motivo: `no se pudo escribir (${e.code || e.message})` }); }
+    }
+  }
+  return { ...plan, rehacer: antes.hechos.length ? antes.id : null };
+}
+
+module.exports = { snapshotAfter, planSelective, restoreSelective, idAt, snapshot, list, preview, restore, find, dirFor, hasGit, isSlow, maintain, units, unitOf, snapshotUnits, turns, planUnits, restoreUnits, newId };

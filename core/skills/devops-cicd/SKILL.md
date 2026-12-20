@@ -23,5 +23,5 @@ description: Principios DevOps y mapa de skills por plataforma (CI/CD, contenedo
 5. **Configuración validada al arrancar** (fail fast): si falta una clave obligatoria, el error dice qué clave, de qué fuente y qué claves llegaron (solo nombres).
 6. **Secretos** fuera del repo, de las imágenes y de los logs; `.env.example` versionado sin valores, `.env` ignorado.
 7. **Permisos mínimos** para pipelines, service accounts y tokens; versiones de herramientas y acciones fijadas.
-8. **Plataforma de la institución**: registro, runners, políticas de red y cuotas mandan. Si no se conocen, preguntar y registrar en memoria (`.sdd/memoria/temas/despliegue.md`).
+8. **Plataforma de la institución**: registro, runners, políticas de red y cuotas mandan. Si no se conocen, preguntar y registrar en memoria (`<memoria>/temas/despliegue.md`).
 9. Cambios que afecten ramas protegidas, aprobaciones o despliegue a producción → decisión crítica.

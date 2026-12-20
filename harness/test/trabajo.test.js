@@ -224,10 +224,73 @@ test('una sesión nueva (o tras compactar) recibe qué falta y por qué', async 
 
 test('un trabajo dañado no se interpreta como completo', async () => {
   const d = await approved();
-  fs.writeFileSync(path.join(S.projectDir(d), 'trabajo.json'), '{ roto');
-  assert.ok(T.status(d).problema);
-  assert.match(T.summary(d), /no se puede leer/);
+  const id = T.load(d, { sesion: 's' }).id;
+  fs.writeFileSync(path.join(S.projectDir(d), 'trabajos', `${id}.json`), '{ roto');
+  assert.ok(T.status(d, { sesion: 's' }).problema);
+  assert.match(T.summary(d, { sesion: 's' }), /no se puede leer/);
   await assert.rejects(T.verifyTask(d, 'T-01', { cfg: loadConfig(d), sesion: 's' }), /no se puede usar/);
+  // Un trabajo.json antiguo (versiones anteriores) dañado tampoco se pasa por alto
+  const e = project({});
+  fs.mkdirSync(S.projectDir(e), { recursive: true });
+  fs.writeFileSync(path.join(S.projectDir(e), 'trabajo.json'), '{ roto');
+  assert.ok(T.status(e).problema);
+  assert.throws(() => T.startTask(e, 'T-01'), /no se puede usar/);
+});
+
+test('varios trabajos: cada conversación el suyo; los sensores de una no cuentan en la otra', async () => {
+  const d = await approved();
+  const idA = T.load(d, { sesion: 's' }).id;
+  // Otra conversación, en paralelo, con su propio pedido
+  const planB = { ...PLAN, objetivo: 'importar CSV', tareas: [{ ...PLAN.tareas[0], id: 'T-01' }] };
+  assert.ok(T.setPlan(d, planB, { sesion: 'b' }).ok);
+  const idB = T.load(d, { sesion: 'b' }).id;
+  assert.notStrictEqual(idA, idB, 'un plan desde otra sesión crea un trabajo nuevo, no una propuesta sobre el ajeno');
+  assert.strictEqual(T.status(d, { sesion: 's' }).trabajo.objetivo, 'exportar a PDF');
+  assert.strictEqual(T.status(d, { sesion: 's' }).trabajo.propuesta, undefined, 'el trabajo A no recibió una propuesta');
+  assert.strictEqual(T.status(d, { sesion: 'b' }).trabajo.objetivo, 'importar CSV');
+  // Resultado de sensores de la sesión b: no toca el trabajo de a
+  T.freeze(d, { sesion: 'b' });
+  T.startTask(d, 'T-01', { sesion: 's' });
+  T.recordRun(d, { sesion: 'b', sensores: { estado: 'fallido', resumen: [{ nombre: 'tests', estado: 'fallido', firma: 'x' }] }, archivos: ['src/pdf.js'], cfg: {} });
+  const a = T.status(d, { sesion: 's' }).tareas[0];
+  assert.strictEqual((a.intentos || []).length, 0, 'sin intentos ajenos');
+  // Una tercera conversación sin vínculo no elige entre dos trabajos abiertos
+  const c = T.status(d, { sesion: 'c' });
+  assert.ok(c.sinVinculo);
+  assert.deepStrictEqual(c.otros.map(o => o.id).sort(), [idA, idB].sort());
+  assert.match(T.summary(d, { sesion: 'c' }), /trabajo usar <id>/);
+  assert.throws(() => T.startTask(d, 'T-01', { sesion: 'c' }), /no hay un trabajo registrado/);
+  // Vincularla a mano
+  T.use(d, idA, { sesion: 'c' });
+  assert.strictEqual(T.status(d, { sesion: 'c' }).trabajo.id, idA);
+});
+
+test('tras /clear (sesión nueva) se ve el trabajo de la anterior, pero no se modifica sin vincularlo', async () => {
+  const d = await approved();
+  const id = T.load(d, { sesion: 's' }).id;
+  const st = T.status(d, { sesion: 'nueva' });
+  assert.strictEqual(st.ajeno, true);
+  assert.match(T.summary(d, { sesion: 'nueva' }), new RegExp(`trabajo usar ${id}`));
+  assert.throws(() => T.startTask(d, 'T-01', { sesion: 'nueva' }), /de otra conversación/);
+  assert.deepStrictEqual(T.recordRun(d, { sesion: 'nueva', sensores: { estado: 'fallido', resumen: [] }, archivos: [], cfg: {} }), []);
+  T.use(d, id, { sesion: 'nueva' });
+  assert.strictEqual(T.startTask(d, 'T-01', { sesion: 'nueva' }).tarea.estado, 'en_curso');
+});
+
+test('el trabajo.json único de versiones anteriores se migra sin perderse', async () => {
+  const d = await approved();
+  const id = T.load(d, { sesion: 's' }).id;
+  const dir = S.projectDir(d);
+  const f = path.join(dir, 'trabajos', `${id}.json`);
+  fs.renameSync(f, path.join(dir, 'trabajo.json'));
+  fs.rmSync(path.join(dir, 'trabajos'), { recursive: true });
+  // Como antes: una sola conversación lo retoma
+  const st = T.status(d, { sesion: 'otra' });
+  assert.strictEqual(st.trabajo.id, id);
+  assert.ok(fs.existsSync(f), 'quedó en trabajos/');
+  assert.ok(fs.existsSync(path.join(dir, 'trabajo.json.migrado')));
+  T.startTask(d, 'T-01', { sesion: 'otra' });
+  assert.strictEqual(T.status(d, { sesion: 'otra' }).tareas[0].estado, 'en_curso', 'y la adopta al modificarlo');
 });
 
 test('CLI: el agente registra y verifica; aceptar y descartar son solo del usuario', async () => {

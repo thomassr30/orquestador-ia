@@ -41,13 +41,14 @@ function lastFromTranscript(file) {
 
 /** Rutas y contenido agregado de un parche (formato apply_patch de Codex / OpenCode / Copilot). */
 function parsePatch(text) {
-  const paths = []; const contents = [];
+  const paths = []; const contents = []; const deletes = [];
   for (const line of String(text || '').split(/\r?\n/)) {
-    const m = /^\*\*\* (?:Add|Update|Delete) File:\s*(.+?)\s*$/.exec(line) || /^\*\*\* Move to:\s*(.+?)\s*$/.exec(line);
-    if (m) paths.push(m[1]);
+    const m = /^\*\*\* (Add|Update|Delete) File:\s*(.+?)\s*$/.exec(line) || /^\*\*\* (Move) to:\s*(.+?)\s*$/.exec(line);
+    if (m) { paths.push(m[2]); if (m[1] === 'Delete') deletes.push(m[2]); }
     else if (line.startsWith('+') && !line.startsWith('+++')) contents.push(line.slice(1));
   }
-  return { paths, contents: contents.length ? [contents.join('\n')] : [] };
+  // deletes: los borrados se distinguen de las ediciones (un borrado es decisión del usuario, igual que rm)
+  return { paths, contents: contents.length ? [contents.join('\n')] : [], deletes };
 }
 
 const parseArgs = a => { if (typeof a !== 'string') return a || {}; try { return JSON.parse(a); } catch { return { command: a }; } };
@@ -68,13 +69,14 @@ function normalizeTool(name, rawInput, opts = {}) {
   }
   if (lower === 'apply_patch' || lower === 'patch') {
     const p = parsePatch(first(i.command, i.patch, i.patchText, i.input, typeof rawInput === 'string' ? rawInput : ''));
-    return { kind: 'edit', name: n, paths: p.paths, contents: p.contents };
+    return { kind: 'edit', name: n, paths: p.paths, contents: p.contents, deletes: p.deletes };
   }
   if (lower === 'multiedit') return { kind: 'edit', name: n, paths: [pathOf(i)].filter(Boolean), contents: (i.edits || []).map(e => e.new_string || '') };
   if (['edit', 'write', 'notebookedit', 'write_file', 'replace', 'smart_edit', 'create', 'create_file', 'str_replace_editor', 'str_replace', 'insert', 'edit_file', 'editfiles', 'replace_string_in_file', 'delete', 'delete_file'].includes(lower)) {
     if (lower === 'str_replace_editor' && i.command === 'view') return { kind: 'read', name: n, paths: [pathOf(i)].filter(Boolean), contents: [] };
     const content = first(i.content, i.new_string, i.newString, i.file_text, i.new_str, i.new_source, i.code, '');
-    return { kind: 'edit', name: n, paths: [pathOf(i)].filter(Boolean), contents: [String(content)] };
+    const paths = [pathOf(i)].filter(Boolean);
+    return { kind: 'edit', name: n, paths, contents: [String(content)], ...(/^delete/.test(lower) ? { deletes: paths } : {}) };
   }
   if (['read', 'read_file', 'view', 'read_many_files', 'grep', 'search_file_content'].includes(lower)) {
     const ps = Array.isArray(i.paths) ? i.paths : [pathOf(i)];

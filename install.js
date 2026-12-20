@@ -26,6 +26,7 @@
  *   node install.js --sin-skills=ci-*,tracker-jira  no instala esas (se suma a config/skills.json → excluir)
  *   node install.js --no-deps            no instala pdfjs-dist / mammoth
  *   node install.js --auto-edits         Claude Code acepta ediciones de archivos sin preguntar (modo acceptEdits)
+ *   node install.js --no-cli             no registra el comando corto «sdd» (npm install -g)
  *   node install.js --no-permissions     no agrega permisos preaprobados en Claude Code (git/gh siempre piden aprobación)
  *   node install.js --no-hooks           no instala los hooks del harness (permisos por código, GATE, sensores, memoria)
  *   node install.js --force              sobrescribe skills/agentes con el mismo nombre que no son del orquestador
@@ -367,9 +368,18 @@ function registerMcp(tkey, t) {
 
 // ---------- permisos preaprobados (Claude Code) ----------
 // Tests, lint, build y scripts del orquestador. Nada que borre, publique o despliegue.
+// Memoria de los proyectos, fuera de los repos (~/.sdd-orquestador/proyectos/<id>/memoria): el agente la lee y la
+// edita sin diálogo. Claude Code escribe las rutas absolutas con «//» al inicio. En Windows no se agrega (formato sin
+// comprobar): ahí el cliente pregunta como antes.
+function memoryPerms() {
+  if (!SDD_HOME_FWD.startsWith('/')) return [];
+  const dir = `/${SDD_HOME_FWD}/proyectos/**`;
+  return [`Read(${dir})`, `Edit(${dir})`];
+}
 function permissionRules() {
   return [
     ...HC.ownScriptPerms(SDD_HOME_FWD).claude.allow,
+    ...memoryPerms(),
     'Bash(npm test:*)', 'Bash(npm run test:*)', 'Bash(npm run lint:*)', 'Bash(npm run build:*)', 'Bash(npm run typecheck:*)', 'Bash(npm audit:*)',
     'Bash(npx vitest:*)', 'Bash(npx jest:*)', 'Bash(npx playwright test:*)', 'Bash(npx tsc --noEmit:*)', 'Bash(npx eslint:*)', 'Bash(npx stylelint:*)',
     'Bash(ng test:*)', 'Bash(ng lint:*)', 'Bash(ng build:*)', 'Bash(npx ng test:*)', 'Bash(npx ng lint:*)', 'Bash(npx ng build:*)',
@@ -559,6 +569,7 @@ function uninstall() {
   const prev = prevManifest();
   if (!prev) { log('No hay instalación registrada (falta ~/.sdd-orquestador/manifest.json).'); return; }
   log('Desinstalando Orquestador SDD...');
+  uninstallCli(prev); // antes de borrar ~/.sdd-orquestador/cli, que es a donde apunta el enlace de npm
   removePrevious(prev, false);
   removeClaudePermissions(prev.permissions);
   removeHooks(prev.hooks);
@@ -571,6 +582,36 @@ function uninstall() {
   log('✓ Skills, agentes, comandos y reglas globales eliminados.');
   if ((prev.mcp || []).length) log(`Los servidores MCP registrados se mantienen (pueden usarlos otras herramientas): ${[...new Set(prev.mcp.map(m => m.name))].join(', ')}`);
   log('Los respaldos *.bak-sdd de tus archivos de configuración se conservan.');
+}
+
+// ---------- comando corto «sdd» ----------
+// npm crea el acceso en el PATH de cada sistema (sdd.cmd en Windows; enlace en macOS y Linux) a partir de
+// ~/.sdd-orquestador/cli, que solo carga la copia instalada del harness. Si npm no puede instalar global (permisos,
+// otro comando «sdd»), se avisa y sigue funcionando el comando largo.
+const CLI_PKG = 'sdd-orquestador-cli';
+function installCli(prev) {
+  const src = path.join(ROOT, 'cli');
+  if (opt('no-cli') || !fs.existsSync(src)) { if (prev?.cli) manifest.cli = prev.cli; return; }
+  rmrf(path.join(SDD_HOME, 'cli'));
+  copyDir(src, path.join(SDD_HOME, 'cli'));
+  if (DRY) { log(`  [dry] npm install -g "${path.join(SDD_HOME, 'cli')}"`); return; }
+  if (!prev?.cli && hasCli('sdd')) {
+    notes.push('Ya existe otro comando «sdd» en tu PATH: no se reemplazó. Usa el comando largo (node ".../sdd-harness.js") o quita el otro y reinstala.');
+    return;
+  }
+  const r = run('npm', ['install', '-g', path.join(SDD_HOME, 'cli')], { stdio: 'pipe', encoding: 'utf8' });
+  if (r.status === 0) {
+    manifest.cli = { paquete: CLI_PKG, comando: 'sdd' };
+    log('  comando «sdd» disponible (por ejemplo: sdd doctor, sdd perfil aplicar <nombre>)');
+  } else {
+    const why = String(r.stderr || r.stdout || '').split('\n').find(l => /EACCES|EEXIST|ERR!/.test(l)) || 'npm no pudo instalar global';
+    notes.push(`No se pudo crear el comando «sdd» (${why.trim().slice(0, 160)}). Sigue funcionando el comando largo; para reintentar: npm install -g "${SDD_HOME_FWD}/cli"`);
+  }
+}
+function uninstallCli(prev) {
+  if (!prev?.cli || DRY) return;
+  const r = run('npm', ['uninstall', '-g', prev.cli.paquete || CLI_PKG], { stdio: 'pipe', encoding: 'utf8' });
+  log(r.status === 0 ? '✓ Comando «sdd» eliminado.' : `⚠ No se pudo quitar el comando «sdd»: npm uninstall -g ${CLI_PKG}`);
 }
 
 // ---------- instalar ----------
@@ -680,7 +721,7 @@ function installProjectMcp() {
   }
   log(DRY ? '\n✅ Simulación completa (no se escribió nada).' : '\n✅ MCP registrados en este proyecto.');
   for (const [name, tkeys2] of loginPending) notes.push(`MCP ${name} necesita que inicies sesión una vez:\n${tkeys2.map(k => `  ${MCP_LOGIN[k](name)}`).join('\n')}`);
-  notes.push('Anota la organización en la memoria de este proyecto (.sdd/memoria) para que el agente sepa cuál usa: lo pide la skill tracker-azure-boards.');
+  notes.push('Anota la organización en la memoria de este proyecto (sdd-memory.js ruta) para que el agente sepa cuál usa: lo pide la skill tracker-azure-boards.');
   if (excluidos.length) notes.push(`En ${excluidos.length} repo(s) el archivo ${DRY ? 'quedaría' : 'quedó'} en .git/info/exclude (exclusión local): no aparece en git status ni se commitea.`);
   if (compartidos.length) notes.push(`No se tocaron porque el repo ya los versiona (son del equipo): ${compartidos.join(', ')}. Si quieres el servidor ahí, agrégalo a mano y decide con tu equipo si se commitea.`);
   if (esRepo && !excluidos.length && !compartidos.length && !fs.statSync(path.join(root, '.git')).isDirectory()) notes.push('Este repositorio es un worktree o submódulo: el archivo no se pudo excluir solo. Si no quieres compartirlo con el equipo, agrégalo al .gitignore.');
@@ -752,6 +793,7 @@ function install() {
   // Perfiles de proyecto (sdd-harness.js perfil): se aplican desde la copia instalada, como el resto del runtime.
   rmrf(path.join(SDD_HOME, 'perfiles'));
   if (fs.existsSync(path.join(ROOT, 'perfiles'))) copyDir(path.join(ROOT, 'perfiles'), path.join(SDD_HOME, 'perfiles'));
+  installCli(prev);
   const userCfg = path.join(SDD_HOME, 'harness.json');
   if (!fs.existsSync(userCfg)) writeFile(userCfg, fs.readFileSync(path.join(ROOT, 'config', 'harness.json'), 'utf8'));
   if (!opt('no-deps')) {
@@ -836,7 +878,7 @@ function install() {
   log('\nPrueba en cualquier proyecto:');
   log('  Claude Code / Cursor / Copilot / OpenCode / Gemini:  /sdd-status   /sdd-ask <pregunta>');
   log('  Codex:                                               $sdd-status   $sdd-ask <pregunta>');
-  if (!opt('no-hooks')) log(`  Harness (hooks por herramienta y sensores):         node "${SDD_HOME_FWD}/bin/sdd-harness.js" doctor`);
+  if (!opt('no-hooks')) log(`  Harness (hooks por herramienta y sensores):         ${manifest.cli ? 'sdd doctor' : `node "${SDD_HOME_FWD}/bin/sdd-harness.js" doctor`}`);
 }
 
 // ---------- actualización automática tras git pull ----------

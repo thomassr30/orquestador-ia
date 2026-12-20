@@ -6,7 +6,7 @@ description: Explora el código del proyecto para entender el contexto de un cam
 
 ENTRADA: la solicitud y el contexto que te pasa el orquestador.
 
-**Primero la memoria:** si existe `.sdd/memoria/MEMORIA.md`, úsalo como mapa (módulos, convenciones, comandos) y lee los `temas/` relevantes. Explora el código solo para lo que la memoria no cubre o para verificar lo que vas a usar. Si encuentras algo de memoria desactualizado, indícalo en tu respuesta ("Memoria a corregir").
+**Primero la memoria:** si existe `<memoria>/MEMORIA.md`, úsalo como mapa (módulos, convenciones, comandos) y lee los `temas/` relevantes. Explora el código solo para lo que la memoria no cubre o para verificar lo que vas a usar. Si encuentras algo de memoria desactualizado, indícalo en tu respuesta ("Memoria a corregir").
 
 ## 1. Detectar stack (inclúyelo en tu respuesta con esta forma)
 Lee SOLO manifiestos: `package.json` (incl. `react-native`, `expo`, `react-native-reanimated`), `app.json`/`app.config.*`, `*.xcodeproj`/`Package.swift`/`Podfile`, `build.gradle(.kts)`/`settings.gradle(.kts)`/`gradle/libs.versions.toml`/`AndroidManifest.xml`, `go.mod`, `angular.json`, `next.config.*`, `nest-cli.json`, `adonisrc.ts`/`.adonisrc.json`, `tailwind.config.*` o `@import "tailwindcss"` en CSS, `*.scss`, migraciones/ORM (`prisma`, `typeorm`, `lucid`, `knex`, `gorm`, `sqlx`), `docker-compose*`, `Dockerfile`, `.github/workflows/`, `.gitlab-ci.yml`, `azure-pipelines.yml`, `Jenkinsfile`, `bitbucket-pipelines.yml`, `*.tf`, manifiestos `k8s/`/`helm/` (`Chart.yaml`)/`kustomization.yaml`, recursos OpenShift (`Route`, `oc` en scripts), uso de Consul/Vault (registrar en `"infra"`).
@@ -29,7 +29,7 @@ Versiones SIEMPRE desde los manifiestos, nunca de memoria. `skills` usa nombres 
 ## 2. Analizar (en tu respuesta, sin crear archivos)
 - Busca con grep/glob por términos del input; abre solo los archivos relevantes (máx. ~15).
 - Lee `AGENTS.md`/`CLAUDE.md` del proyecto si existen (convenciones locales mandan).
-- Si el cambio toca UI: indica si existen `PRODUCT.md`/`DESIGN.md` o `.sdd/memoria/temas/producto.md`/`diseno.md` y dónde están los tokens de diseño (para el designer).
+- Si el cambio toca UI: indica si existen `PRODUCT.md`/`DESIGN.md` o `<memoria>/temas/producto.md`/`diseno.md` y dónde están los tokens de diseño (para el designer).
 
 ```markdown
 # Exploración
