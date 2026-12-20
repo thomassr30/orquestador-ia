@@ -113,7 +113,12 @@ test('reinstalar no duplica hooks', () => {
 
 test('desinstalar quita solo lo del orquestador y conserva la configuración del usuario', () => {
   fs.writeFileSync(path.join(HOME, '.sdd-orquestador/harness.json'), '{"gate":"siempre"}');
+  const mem = path.join(HOME, '.sdd-orquestador/proyectos/abc123/memoria/decisiones.md');
+  fs.mkdirSync(path.dirname(mem), { recursive: true });
+  fs.writeFileSync(mem, 'decisión importante\n');
   const r = install('--uninstall');
+  assert.strictEqual(fs.readFileSync(mem, 'utf8'), 'decisión importante\n', 'la memoria de los proyectos no se borra al desinstalar');
+  assert.ok(!fs.existsSync(path.join(HOME, '.sdd-orquestador/bin')));
   assert.strictEqual(r.status, 0, r.stderr);
   const claude = read('.claude/settings.json');
   assert.strictEqual(ours(claude.hooks.PreToolUse), 0);
@@ -161,4 +166,36 @@ test('skills: se instalan solo las que se usan, y el flujo nunca se excluye', ()
 
   // Y el instalador informa el costo fijo que tienen las descripciones en cada sesión
   assert.match(run().stdout, /Skills \(\d+ de \d+, ~\d+ tokens de descripciones en cada sesión\)/);
+});
+
+test('--uninstall --todo elimina el harness por completo, con vista previa y confirmación', () => {
+  const H3 = tmp('sdd-todo-');
+  const env3 = { ...env, HOME: H3, USERPROFILE: H3, APPDATA: path.join(H3, 'AppData', 'Roaming'), CI: '1', SDD_NO_GITCONFIG: '1' };
+  const run = (...args) => spawnSync(process.execPath, [path.join(REPO, 'install.js'), ...args], { env: env3, encoding: 'utf8' });
+  fs.mkdirSync(path.join(H3, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(H3, '.claude/settings.json'), '{"model":"x"}');
+  assert.strictEqual(run('--targets=claude', '--no-mcp', '--no-deps', '--no-cli').status, 0);
+  const home = path.join(H3, '.sdd-orquestador');
+  fs.writeFileSync(path.join(home, 'harness.json'), '{}');
+  const proj = tmp('sdd-proj-todo-');
+  fs.mkdirSync(path.join(proj, '.sdd'));
+  fs.mkdirSync(path.join(home, 'proyectos/x/memoria'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'proyectos/x/proyecto.json'), JSON.stringify({ ruta: proj }));
+  assert.ok(fs.existsSync(path.join(H3, '.claude/settings.json.bak-sdd')), 'el instalador dejó respaldo');
+
+  const pv = run('--uninstall', '--todo');
+  assert.strictEqual(pv.status, 0, pv.stderr);
+  assert.match(pv.stdout, /Vista previa/);
+  assert.match(pv.stdout, /settings\.json\.bak-sdd/);
+  assert.ok(pv.stdout.includes(proj), 'avisa de las carpetas .sdd de los proyectos');
+  assert.match(pv.stdout, /No se borró nada/);
+  assert.ok(fs.existsSync(home), 'sin --confirmar no borra');
+
+  const r = run('--uninstall', '--todo', '--confirmar');
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(home), 'no queda ~/.sdd-orquestador (ni harness.json ni memoria)');
+  assert.ok(!fs.existsSync(path.join(H3, '.claude/settings.json.bak-sdd')), 'ni los respaldos');
+  assert.ok(!JSON.stringify(JSON.parse(fs.readFileSync(path.join(H3, '.claude/settings.json'), 'utf8'))).includes('sdd-hook'), 'ni los hooks');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(H3, '.claude/settings.json'), 'utf8')).model, 'x', 'lo del usuario queda');
+  assert.ok(fs.existsSync(path.join(proj, '.sdd')), 'los repositorios no se tocan');
 });

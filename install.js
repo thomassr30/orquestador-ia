@@ -30,7 +30,10 @@
  *   node install.js --no-permissions     no agrega permisos preaprobados en Claude Code (git/gh siempre piden aprobación)
  *   node install.js --no-hooks           no instala los hooks del harness (permisos por código, GATE, sensores, memoria)
  *   node install.js --force              sobrescribe skills/agentes con el mismo nombre que no son del orquestador
- *   node install.js --uninstall          desinstala todo lo instalado
+ *   node install.js --uninstall          desinstala todo lo instalado (conserva harness.json y la memoria)
+ *   node install.js --uninstall --todo   elimina el harness por completo: además borra harness.json, la memoria,
+ *                                        el estado, los puntos de restauración y los respaldos *.bak-sdd
+ *                                        (muestra la vista previa; aplica con --confirmar o respondiendo s)
  */
 'use strict';
 const fs = require('fs');
@@ -576,12 +579,83 @@ function uninstall() {
   removeOpencodeGit(prev.opencodePerm);
   removeGeminiPermissions(prev.geminiPerm);
   const userCfg = path.join(SDD_HOME, 'harness.json');
-  const keep = fs.existsSync(userCfg) ? fs.readFileSync(userCfg) : null;
+  const keep = !opt('todo') && fs.existsSync(userCfg) ? fs.readFileSync(userCfg) : null;
+  // La memoria de los proyectos vive en ~/.sdd-orquestador/proyectos (ya no en cada repo): desinstalar no la borra,
+  // salvo con --borrar-memoria. Se aparta antes de borrar y se devuelve después.
+  const memDir = path.join(SDD_HOME, 'proyectos');
+  const keepMem = !process.argv.includes('--borrar-memoria') && !opt('todo') && fs.existsSync(memDir);
+  const tmpMem = keepMem && !DRY ? `${SDD_HOME}.memoria-${process.pid}` : null;
+  if (tmpMem) fs.renameSync(memDir, tmpMem);
   rmrf(SDD_HOME);
-  if (keep && !DRY) { fs.mkdirSync(SDD_HOME, { recursive: true }); fs.writeFileSync(userCfg, keep); log(`Se conserva tu configuración del harness: ${userCfg}`); }
+  if ((keep || tmpMem) && !DRY) fs.mkdirSync(SDD_HOME, { recursive: true });
+  if (keep && !DRY) { fs.writeFileSync(userCfg, keep); log(`Se conserva tu configuración del harness: ${userCfg}`); }
+  if (tmpMem) { fs.renameSync(tmpMem, memDir); log(`Se conserva la memoria de tus proyectos: ${memDir} (para borrarla también: --uninstall --borrar-memoria)`); }
   log('✓ Skills, agentes, comandos y reglas globales eliminados.');
   if ((prev.mcp || []).length) log(`Los servidores MCP registrados se mantienen (pueden usarlos otras herramientas): ${[...new Set(prev.mcp.map(m => m.name))].join(', ')}`);
-  log('Los respaldos *.bak-sdd de tus archivos de configuración se conservan.');
+  if (!opt('todo')) log('Los respaldos *.bak-sdd de tus archivos de configuración se conservan.');
+}
+
+// ---------- eliminar el harness por completo (--uninstall --todo) ----------
+/** Respaldos *.bak-sdd que dejó el instalador en las carpetas de configuración de las herramientas. */
+function findBackups() {
+  const out = new Set();
+  const scan = (dir, depth) => {
+    let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      const p = path.join(dir, e.name);
+      if (e.isFile() && e.name.endsWith('.bak-sdd')) out.add(p);
+      else if (e.isDirectory() && depth > 0 && e.name !== 'node_modules' && e.name !== '.git') scan(p, depth - 1);
+    }
+  };
+  scan(HOME, 0);
+  for (const d of [path.join(HOME, '.claude'), CODEX_HOME, path.join(HOME, '.gemini'), path.join(HOME, '.cursor'), path.join(HOME, '.copilot'),
+    path.join(HOME, '.config', 'opencode'), path.join(HOME, '.config', 'github-copilot'), vscodeUserDir()]) scan(d, 3);
+  return [...out].sort();
+}
+
+/** Proyectos que tuvieron memoria o estado del harness (para avisar de sus carpetas .sdd, que no se tocan). */
+function knownProjects() {
+  const out = new Set();
+  for (const sub of ['proyectos', 'puntos']) {
+    let ds = []; try { ds = fs.readdirSync(path.join(SDD_HOME, sub)); } catch { continue; }
+    for (const d of ds) {
+      try { const j = JSON.parse(fs.readFileSync(path.join(SDD_HOME, sub, d, 'proyecto.json'), 'utf8')); if (j.ruta) out.add(j.ruta); } catch { /* sin dato */ }
+      try { out.add(fs.readFileSync(path.join(SDD_HOME, sub, d, 'proyecto.txt'), 'utf8').trim()); } catch { /* sin dato */ }
+    }
+  }
+  return [...out].filter(r => r && fs.existsSync(path.join(r, '.sdd'))).sort();
+}
+
+function confirmTerminal(question) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CI) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(question, a => { rl.close(); resolve(/^\s*(s|si|sí|y|yes)\s*$/i.test(a)); });
+  });
+}
+
+async function uninstallAll() {
+  const prev = prevManifest();
+  const backups = findBackups();
+  const projects = knownProjects();
+  log('Vista previa: eliminar el Orquestador SDD y su harness POR COMPLETO.');
+  log(prev ? '  • Hooks, permisos, skills, agentes, comandos, reglas globales y el comando «sdd» de cada herramienta' : '  • No hay instalación registrada (manifest.json): solo se borran los restos');
+  if (fs.existsSync(SDD_HOME)) log(`  • ${SDD_HOME_FWD}: configuración (harness.json), memoria de los proyectos, estado, registro y puntos de restauración`);
+  if (backups.length) log(`  • ${backups.length} respaldo(s) *.bak-sdd:\n${backups.map(b => `      ${b}`).join('\n')}`);
+  if (gitHooksActive()) log(`  • En el repositorio del orquestador: la actualización automática tras «git pull» (git config core.hooksPath)`);
+  log('No se toca: tus repositorios (ni su .git), los servidores MCP registrados (pueden usarlos otras herramientas), el historial de conversaciones de cada herramienta de IA ni los archivos del repositorio del orquestador.');
+  if (projects.length) log(`Estos proyectos tienen una carpeta .sdd/ (configuración de equipo, versionada en su repo); bórrala a mano si ya no la quieres:\n${projects.map(r => `      ${r}`).join('\n')}`);
+  if (DRY) { log('[dry] no se borra nada.'); return; }
+  if (!opt('confirmar') && !(await confirmTerminal('\n¿Eliminar todo? No se puede deshacer. (s/N) '))) {
+    log('\nNo se borró nada. Para aplicarlo: node install.js --uninstall --todo --confirmar');
+    return;
+  }
+  if (prev) uninstall();
+  rmrf(SDD_HOME);
+  removeGitHooks();
+  let n = 0;
+  for (const b of backups) { try { fs.unlinkSync(b); n++; } catch { /* ya no está */ } }
+  log(`\n✓ Harness eliminado por completo${n ? ` (${n} respaldo(s) borrados)` : ''}. Para volver a instalarlo: node install.js`);
 }
 
 // ---------- comando corto «sdd» ----------
@@ -892,6 +966,19 @@ function setupGitHooks() {
   if (r.status === 0) log('\n• Git: actualización automática activada (cada "git pull" reinstala lo que cambie).');
 }
 
+/** ¿Está activa la actualización automática (core.hooksPath = .githooks) en el repositorio del orquestador? */
+function gitHooksActive() {
+  if (!fs.existsSync(path.join(ROOT, '.git'))) return false;
+  const cur = run('git', ['-C', ROOT, 'config', '--local', '--get', 'core.hooksPath'], { encoding: 'utf8' });
+  return String(cur.stdout || '').trim() === '.githooks';
+}
+/** Quita la actualización automática; solo si la puso el instalador (valor .githooks). SDD_NO_GITCONFIG=1 lo omite (pruebas). */
+function removeGitHooks() {
+  if (DRY || process.env.SDD_NO_GITCONFIG === '1' || !gitHooksActive()) return;
+  const r = run('git', ['-C', ROOT, 'config', '--local', '--unset', 'core.hooksPath'], { stdio: 'ignore' });
+  log(r.status === 0 ? '✓ Actualización automática tras «git pull» desactivada en el repositorio del orquestador.' : `⚠ No se pudo quitar core.hooksPath: git -C "${ROOT}" config --unset core.hooksPath`);
+}
+
 // Alcance: «usuario» (por defecto, todo el equipo) o «proyecto» (solo los MCP de este repositorio). El nombre del
 // proyecto no se pasa: lo decide la carpeta donde se corre. Un «--proyecto=JUNJI» es el error natural, y antes caía
 // en la instalación global sin avisar, así que acá se detiene con el comando correcto a la vista.
@@ -910,4 +997,4 @@ if (alcance !== undefined && alcance !== 'proyecto' && alcance !== 'usuario') {
   console.error(`--alcance desconocido: «${alcance}». Valores: proyecto (solo este repositorio) o usuario (por defecto).`);
   process.exit(2);
 }
-if (opt('uninstall')) uninstall(); else if (alcance === 'proyecto' || opt('proyecto')) installProjectMcp(); else install();
+if (opt('uninstall') && opt('todo')) uninstallAll(); else if (opt('uninstall')) uninstall(); else if (alcance === 'proyecto' || opt('proyecto')) installProjectMcp(); else install();

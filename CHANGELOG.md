@@ -2,6 +2,10 @@
 
 ## Sin publicar
 
+### Desinstalar: conservar los datos o eliminar el harness por completo
+- Desde que la memoria vive en `~/.sdd-orquestador/proyectos/`, `--uninstall` la borraba junto con todo el directorio. Ahora la conserva (como `harness.json`); `--uninstall --borrar-memoria` la borra también.
+- **Nuevo `--uninstall --todo`:** elimina el harness por completo: lo de cada herramienta, `~/.sdd-orquestador` entera (configuración, memoria, estado, puntos de restauración) los respaldos `*.bak-sdd` y la actualización automática del repositorio del orquestador (`core.hooksPath`). Muestra una vista previa y solo borra con `--confirmar` (o respondiendo «s» en la terminal). No toca los repositorios ni los servidores MCP; avisa de las carpetas `.sdd/` de los proyectos.
+
 ### Tests: menos errores falsos según el proyecto
 - **Angular 21+ (Vitest):** `ng test` se arma según el builder del target `test` en `angular.json`. Solo Karma recibe `--browsers=ChromeHeadless`; con `@angular/build:unit-test` (Vitest, el predeterminado desde la v21) y Web Test Runner va `--watch=false`, y el Jest de Angular va sin opciones (no acepta `--watch`). Antes `--browsers` pasaba Vitest a modo navegador y fallaba por faltar `@vitest/browser`/Playwright. En workspaces con varios proyectos se prueba el proyecto de los archivos tocados.
 - **Se respeta el script `test`:** con jest y vitest se conservan `--config`, `--project`, `cross-env`, variables (`NODE_ENV=test jest`) y `node … jest.js`; se quitan solo el modo observación y los filtros de archivos. Un script compuesto (`build && jest`) se corre tal cual como suite completa.

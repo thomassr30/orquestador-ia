@@ -216,7 +216,8 @@ node install.js --mcp=figma              # registra también Figma (apagado por 
 node install.js --auto-edits              # Claude Code acepta ediciones sin preguntar
 node install.js --no-permissions          # sin permisos preaprobados en Claude Code
 node install.js --detect                  # vuelve a detectar las herramientas instaladas
-node install.js --uninstall               # desinstala todo (conserva tu harness.json)
+node install.js --uninstall               # desinstala (conserva tu harness.json y la memoria de los proyectos)
+node install.js --uninstall --todo        # elimina el harness por completo (vista previa; aplica con --confirmar)
 ```
 
 Reinstalar es seguro: no duplica nada y recuerda dónde instalaste.
@@ -1145,7 +1146,26 @@ npm run update    # alternativa en un paso, con validaciones
 
 No edites los archivos instalados en `~/.claude`, `~/.agents` o `~/.sdd-orquestador/harness`: se regeneran desde el repositorio.
 
-**Desinstalar:** `node install.js --uninstall`. Quita solo lo del orquestador y conserva tu `harness.json`.
+### Desinstalar
+
+Corre los comandos desde la carpeta del repositorio del orquestador (`cd orquestador-ia`). Funcionan igual en Windows, macOS y Linux.
+
+| Quiero… | Comando | Qué queda |
+|---|---|---|
+| Desinstalar y conservar mis datos | `node install.js --uninstall` | Tu `harness.json`, la memoria de los proyectos (`~/.sdd-orquestador/proyectos/`) y los respaldos `*.bak-sdd` |
+| Desinstalar y borrar también la memoria | `node install.js --uninstall --borrar-memoria` | Tu `harness.json` y los respaldos `*.bak-sdd` |
+| **Eliminar el harness por completo** | `node install.js --uninstall --todo` | Nada del orquestador fuera de tus repositorios |
+
+**Eliminar el harness por completo**
+
+```bash
+node install.js --uninstall --todo              # vista previa: lista todo lo que se borraría
+node install.js --uninstall --todo --confirmar  # lo borra (en una terminal también puedes responder «s»)
+```
+
+Quita de cada herramienta (Claude Code, Codex, Gemini CLI, Cursor, Copilot y OpenCode) los hooks, permisos, skills, agentes, comandos, reglas globales y el comando `sdd`. Además borra la carpeta `~/.sdd-orquestador` completa (tu `harness.json`, la memoria de los proyectos, el estado, el registro y los puntos de restauración) los respaldos `*.bak-sdd` que dejó el instalador junto a tus archivos de configuración, y desactiva en el repositorio del orquestador la actualización automática tras `git pull` (`core.hooksPath`). **No se puede deshacer:** sin `--confirmar` (o sin responder «s») solo muestra la vista previa.
+
+No toca tus repositorios (ni su `.git`) ni los archivos del repositorio del orquestador. Tampoco quita los servidores MCP registrados, porque pueden usarlos otras herramientas, ni el historial de conversaciones de cada herramienta de IA (por ejemplo `~/.claude/projects`), que es de esa herramienta. El código y los commits que hiciste en las sesiones son tuyos y quedan como están. Si algún proyecto tiene una carpeta `.sdd/` (configuración de equipo versionada en su repo), la vista previa la nombra para que la borres a mano si ya no la quieres. Para volver a instalarlo: `node install.js`.
 
 <details>
 <summary><b>Notas por herramienta</b></summary>
