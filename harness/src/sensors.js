@@ -395,7 +395,7 @@ function depDirs(root) {
 function snapshotHead(root) {
   const top = git(['rev-parse', '--show-toplevel'], root, 10000);
   if (top.status !== 0) return { error: 'no es un repositorio git' };
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(require('os').tmpdir(), 'sdd-linea-base-')));
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(require('os').tmpdir(), 'sdd-linea-base-')));
   const copy = path.join(base, 'copia');
   const noHooks = path.join(base, 'sin-hooks');
   fs.mkdirSync(noHooks);
@@ -404,7 +404,15 @@ function snapshotHead(root) {
     fs.rmSync(base, { recursive: true, force: true });
     return { error: `no se pudo preparar la copia del commit (${String(add.stderr || '').trim().split('\n')[0] || 'git worktree'})` };
   }
-  const dir = path.join(copy, path.relative(fs.realpathSync(top.stdout.trim()), fs.realpathSync(root)));
+  // realpath nativo: en Windows expande los nombres cortos 8.3 (RUNNER~1) que git ya devuelve expandidos
+  const real = p => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+  const dir = path.join(copy, path.relative(real(top.stdout.trim()), real(root)));
+  if (!isInside(copy, dir)) {
+    git(['worktree', 'remove', '--force', copy], root);
+    fs.rmSync(base, { recursive: true, force: true });
+    git(['worktree', 'prune'], root);
+    return { error: 'no se pudo ubicar el proyecto dentro de la copia del commit' };
+  }
   const links = [];
   for (const rel of depDirs(root)) {
     const to = path.join(dir, rel);
