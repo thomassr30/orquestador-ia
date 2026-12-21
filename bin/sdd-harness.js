@@ -458,11 +458,7 @@ async function sensores() {
 }
 
 async function lineaBase() {
-  const dirty = changedFiles().filter(f => CODE_EXT.test(f));
-  if (dirty.length) {
-    console.log(`Hay cambios sin commitear en archivos de código (${dirty.slice(0, 5).join(', ')}${dirty.length > 5 ? '…' : ''}). La línea base se toma sobre el último commit, sin cambios: así no puede incluir errores nuevos.`);
-    process.exitCode = 1; return;
-  }
+  // Se toma en una copia temporal del último commit: los cambios sin commit no entran ni se tocan
   const ls = spawnSync('git', ['-C', root, 'ls-files'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const files = ls.status === 0 ? ls.stdout.split('\n').filter(f => f && CODE_EXT.test(f)) : [];
   const r = await takeBaseline(root, loadConfig(root), files);

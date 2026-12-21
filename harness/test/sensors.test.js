@@ -115,13 +115,37 @@ test('con línea base del commit actual: mismos errores = aprobado; errores nuev
   const fresh = await runSensors(dir, ['src/nuevo.ts'], c);
   assert.strictEqual(fresh.results[0].estado, 'fallido');
   assert.match(fresh.results[0].motivo, /1 error\(es\) nuevo/);
-  // Otro commit: la línea base deja de valer
+  // Otro commit: la línea base vieja deja de valer y el harness toma la del commit nuevo por su cuenta
   commitAll(dir);
   fs.writeFileSync(path.join(dir, 'src/nuevo.ts'), 'x');
   commitAll(dir);
   const stale = await runSensors(dir, ['src/nuevo.ts'], c);
-  assert.strictEqual(stale.results[0].estado, 'no_verificado');
-  assert.match(stale.results[0].motivo, /vuelve a tomarla/);
+  assert.strictEqual(stale.results[0].estado, 'aprobado');
+  assert.match(stale.results[0].motivo, /sin errores nuevos/);
+});
+
+test('sin línea base y con cambios sin commit: el harness la toma solo en una copia del commit, sin tocar nada', async () => {
+  const dir = project({ 'src/nuevo.ts': '', 'src/viejo.ts': '', 'errores.txt': 'src/viejo.ts(3,1): error TS2304: viejo' });
+  typecheckFrom(dir);
+  fs.mkdirSync(path.join(dir, 'node_modules', 'dep'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'node_modules', 'dep', 'index.js'), 'module.exports = 1;');
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules\n');
+  commitAll(dir);
+  // Cambios sin commit: uno en código y uno que agrega un error nuevo en otro archivo
+  fs.writeFileSync(path.join(dir, 'src/nuevo.ts'), 'export const x = 1;');
+  const c = cfg({ alTerminar: ['tipos'] });
+  const same = await runSensors(dir, ['src/nuevo.ts'], c);
+  assert.strictEqual(same.results[0].estado, 'aprobado', same.results[0].motivo);
+  assert.match(same.results[0].motivo, /sin errores nuevos/);
+  // La copia temporal no deja rastro: ni worktrees registrados ni dependencias borradas; los cambios siguen ahí
+  const wl = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd: dir, encoding: 'utf8' }).stdout;
+  assert.strictEqual((wl.match(/^worktree /gm) || []).length, 1, wl);
+  assert.ok(fs.existsSync(path.join(dir, 'node_modules', 'dep', 'index.js')), 'las dependencias reales siguen intactas');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'src/nuevo.ts'), 'utf8'), 'export const x = 1;');
+  // Un error nuevo (sin commit) en un archivo no tocado ya no se acepta como previo
+  fs.writeFileSync(path.join(dir, 'errores.txt'), 'src/viejo.ts(3,1): error TS2304: viejo\nsrc/otro.ts(9,2): error TS2322: roto');
+  const fresh = await runSensors(dir, ['src/nuevo.ts'], c);
+  assert.strictEqual(fresh.results[0].estado, 'fallido');
 });
 
 test('un sensor que excede el tiempo queda «no verificado» y, si es obligatorio, el resultado también', async () => {

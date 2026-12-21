@@ -591,7 +591,7 @@ Tu herramienta ejecuta los hooks en momentos fijos, y cada uno responde permitir
 | otro script propio | `npm test` | la suite completa |
 | `nodemon`, o `ng test` sin la CLI | nada: queda **sin verificar** | — |
 
-Cuando corre la suite completa, un test que ya fallaba antes de tu cambio **no se te atribuye**: el resultado queda «no verificado» y te pide tomar la línea base (`sdd-harness linea-base`) sobre el último commit. `sdd-harness doctor` y `sdd-harness sensores` te muestran qué runner detectó en cada proyecto. Si prefieres fijarlo a mano, `sensores.comandos.tests` en `.sdd/harness.json` manda sobre la detección.
+Cuando corre la suite completa, un test que ya fallaba antes de tu cambio **no se te atribuye**: el harness lo compara con la línea base del último commit, que toma solo si falta (en una copia temporal del commit). `sdd-harness doctor` y `sdd-harness sensores` te muestran qué runner detectó en cada proyecto. Si prefieres fijarlo a mano, `sensores.comandos.tests` en `.sdd/harness.json` manda sobre la detección.
 
 **Deshacer lo que hizo la IA.** Antes de la primera modificación de cada turno, el harness guarda una copia del proyecto en un almacén interno (`~/.sdd-orquestador/puntos`). El `.git` del proyecto no se toca ni se crean commits, y no se copian secretos ni lo ignorado por `.gitignore`.
 
@@ -653,7 +653,7 @@ Al terminar un turno con código modificado, cada control (lint, tipos, tests, r
 - **Excepciones**: responde `sí` en el chat a la solicitud que aparece tras los reintentos, o ejecuta desde tu terminal `node "$HOME/.sdd-orquestador/bin/sdd-harness.js" excepcion [control…] --motivo "por qué"`. El agente no puede ejecutar ese comando. La excepción vale solo para el contenido actual: si los archivos cambian, deja de valer.
 - **Cambios por shell**: al terminar el turno el harness compara `git status` con la foto anterior, así que lo que se modificó por comandos o scripts también se verifica. Fuera de un repositorio git solo cuentan las ediciones que pasan por los hooks.
 - **Reglas propias**: `prohibido` y `noImportar` se revisan también sobre lo cambiado por shell. Una violación que ya estaba en el último commit no se atribuye al cambio.
-- **Línea base**: para afirmar con evidencia que un error ya existía, toma la línea base con `sdd-harness.js linea-base`. Requiere que no haya cambios sin commitear en archivos de código; corre los chequeos de proyecto completo sobre el commit actual y guarda sus errores. Vale mientras no cambie el commit. Con ella, un chequeo que solo repite errores conocidos queda aprobado y uno con errores nuevos, fallido.
+- **Línea base**: para afirmar con evidencia que un error ya existía, el harness corre los chequeos de proyecto completo sobre el último commit y guarda sus errores. La toma solo cuando aparecen errores en archivos no modificados y falta la del commit actual, dentro del tiempo de los sensores, y también se puede tomar con `sdd-harness.js linea-base`. Corre en una copia temporal del commit (`git worktree` en la carpeta temporal, con las dependencias enlazadas y sin hooks), así que funciona con cambios sin commit y no los toca. Vale mientras no cambie el commit. Con ella, un chequeo que solo repite errores conocidos queda aprobado y uno con errores nuevos, fallido.
 
 ## Trabajo verificable
 
@@ -1064,7 +1064,7 @@ En el chat basta con `/sdd-status`.
 | Codex no aplica nada | Aprueba los hooks con `/hooks` dentro de Codex y reinícialo. |
 | Copilot no aplica nada | Usa el modo agente con destino *Copilot* y VS Code actualizado. Con la extensión de Claude Code en VS Code aplica el harness de Claude Code. |
 | Un sensor no aplica a tu proyecto | Ajusta `sensores.comandos` o `sensores.alTerminar` en `.sdd/harness.json`. `doctor` muestra qué correría. |
-| El cambio queda «no verificado» por errores que ya existían | Con el árbol sin cambios de código, toma la línea base (`sdd-harness.js linea-base`). Si aun así quieres seguir, autoriza una excepción para ese contenido (`sí` en el chat o `excepcion --motivo "…"`). |
+| El cambio queda «no verificado» por errores que ya existían | La línea base se toma sola; si no alcanzó el tiempo de los sensores, tómala con `sdd-harness.js linea-base` (funciona con cambios sin commit) o sube `sensores.presupuestoSeg`. Si aun así quieres seguir, autoriza una excepción para ese contenido (`sí` en el chat o `excepcion --motivo "…"`). |
 | `doctor` dice «prueba sintética aprobada» pero no «integración confirmada» | La herramienta todavía no envió eventos reales a los hooks. Úsala en un proyecto (en Codex, aprueba antes los hooks con `/hooks`) y vuelve a ejecutar `doctor`. |
 | Aviso de «estado recuperado» o configuración ilegible | El estado de la sesión estaba dañado: quedó en cuarentena (`.corrupto-<fecha>`) y la sesión sigue en modo restrictivo (hay que volver a aprobar el plan y las confirmaciones). Si es la configuración, corrige el JSON; mientras tanto se usa su última versión válida. |
 | La IA no busca en todos los proyectos de la carpeta o del workspace | `sdd-harness.js workspace` muestra qué detectó. En un workspace multi-raíz, ejecuta `workspace --aplicar` y reinicia la herramienta. Si los repos están en carpetas sin relación, decláralos en `.sdd/workspace.json` (skill `multi-repo`). |

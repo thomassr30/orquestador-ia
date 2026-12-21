@@ -2,6 +2,10 @@
 
 ## Sin publicar
 
+### La línea base se toma sola, también con cambios sin commit
+- **El problema:** `linea-base` se negaba a correr con cambios sin commit, que es justo la situación al terminar un desarrollo. El agente terminaba pidiéndole al usuario que la tomara, y los sensores dejaban «no verificado» cualquier error previo.
+- **Ahora:** se toma en una copia temporal del último commit (`git worktree` desechable en la carpeta temporal del sistema, con `node_modules` enlazado y sin hooks), así que no importa si hay cambios ni los toca. Si al terminar aparecen errores en archivos no modificados y falta la línea base del commit actual, los sensores la toman solos con el tiempo que queda y comparan: mismos errores → aprobado, nuevos → fallido. El agente ya no se la pide al usuario.
+
 ### Con el plan aprobado, crear o modificar archivos por comandos ya no pide confirmación
 - **El problema:** un comando como `for P in ios android; do cat > $P/index.ts <<EOF … EOF; done` pedía confirmación crítica aunque el plan estuviera aprobado. El harness no resolvía `$P` y trataba cualquier destino sin resolver como escritura fuera del proyecto. Además leía el cuerpo de los heredocs como comandos (un `(a) => a > 0` de TypeScript contaba como redirecciones), y el GATE frenaba lecturas con `$(…)` como `n=$(grep …)`.
 - **Ahora:** las variables de bucle `for` con valores literales se resuelven por cada valor y cada ruta pasa por las protecciones de siempre. El cuerpo de un heredoc que recibe solo `cat` o `tee` es contenido (si lo recibe un intérprete, git o una sustitución, se sigue analizando). Un destino que aun así no se resuelve lo cubre el plan aprobado, igual que una edición. En el GATE, `$(…)` se juzga por el comando de adentro.

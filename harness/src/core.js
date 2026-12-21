@@ -618,7 +618,7 @@ async function verifyChanges(ev, cfg, st) {
   if (ok) return { ...done, notice: `Verificado${c.estado === 'excepcion' ? ' con excepción' : ''}: ${resumen.map(r => `${SIMBOLO[r.estado]} ${idControl(r)}`).join(' · ')}${c.motivo ? ` (${c.motivo})` : ''}` };
   if (!blocking) return { ...done, notice: `No verificado: ${c.motivo}. Los cambios quedan pendientes de verificación (no se dan por verificados).` };
   if (tries <= max) {
-    return { ...done, block: tag(`${text}\n\n${c.estado === 'fallido' ? 'Corrige estos errores antes de terminar.' : 'Un control obligatorio no se pudo verificar: no des el cambio por terminado.'} Si crees que un error ya existía antes de tus cambios, no lo afirmes sin evidencia: dilo como hipótesis y sugiere al usuario tomar la línea base (sdd-harness linea-base) sobre el commit sin cambios. No ocultes nada en tu respuesta.`) };
+    return { ...done, block: tag(`${text}\n\n${c.estado === 'fallido' ? 'Corrige estos errores antes de terminar.' : 'Un control obligatorio no se pudo verificar: no des el cambio por terminado.'} Si crees que un error ya existía antes de tus cambios, no lo afirmes sin evidencia: el harness compara con la línea base del último commit y la toma solo cuando falta; si aun así no la hay, tómala tú con ${harnessCmd('linea-base')} (no se la pidas al usuario). No ocultes nada en tu respuesta.`) };
   }
   return { ...done, notice: `Sin resolver tras ${max} intentos: ${pend.join(', ')} (${ETIQUETA[c.estado]}). El harness deja de insistir hasta que cambien los archivos, pero estos cambios siguen sin verificar. Para continuar igual, el usuario puede autorizar una excepción respondiendo «sí» en el chat o desde su terminal con: sdd-harness excepcion.` };
 }

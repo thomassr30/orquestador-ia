@@ -270,7 +270,7 @@ const headOf = root => { const r = spawnSync('git', ['rev-parse', 'HEAD'], { cwd
 /** Línea base vigente (tomada sobre el commit actual) o null con el motivo. */
 function validBaseline(root) {
   const lb = readJson(baselineFile(root));
-  if (!lb) return { lb: null, motivo: 'sin línea base (sdd-harness linea-base)' };
+  if (!lb) return { lb: null, motivo: 'sin línea base' };
   const head = headOf(root);
   if (!head || head !== lb.commit) return { lb: null, motivo: `la línea base es del commit ${String(lb.commit || '?').slice(0, 8)} y el actual es ${String(head || '?').slice(0, 8)} (vuelve a tomarla)` };
   return { lb, motivo: '' };
@@ -334,6 +334,7 @@ async function runSensors(root, changed, cfg) {
   const results = [];
   const deadline = Date.now() + cfg.sensores.presupuestoSeg * 1000;
   let base = null;
+  let autoBase = null;
   const push = (s, estado, extra = {}) => results.push({ ...s, obligatorio: required.has(s.nombre), estado, ok: verificado(estado), ...extra });
   for (const s of steps) {
     const left = deadline - Date.now();
@@ -344,9 +345,16 @@ async function runSensors(root, changed, cfg) {
     else if (r.code !== 0 && !s.scoped && !mentionsAny(r.output, s.files)) {
       // Chequeo de todo el proyecto con errores solo en archivos no tocados: se compara con la línea base del commit.
       base = base || validBaseline(root);
-      const known = base.lb && base.lb.controles && base.lb.controles[`${s.modulo}:${s.nombre}`];
+      const key = `${s.modulo}:${s.nombre}`;
+      let known = base.lb && base.lb.controles && base.lb.controles[key];
+      // Sin línea base de este commit, el harness la toma solo (en una copia del commit) con el tiempo que queda
+      if (!known && !autoBase && deadline - Date.now() > 10000) {
+        autoBase = await takeBaseline(root, cfg, undefined, { deadline });
+        if (autoBase.ok) { base = validBaseline(root); known = base.lb && base.lb.controles && base.lb.controles[key]; }
+      }
       const fresh = known ? errorLines(r.output, s.cwd).filter(h => !known.lineas.includes(h)) : null;
-      if (!known) push(s, 'no_verificado', { motivo: `errores en archivos no modificados; ${base.lb ? 'la línea base no tiene este control' : base.motivo}`, ms: r.ms, code: r.code, output: r.output });
+      const sinBase = base.lb ? (base.lb.completa === false ? 'no alcanzó el tiempo para tomar la línea base de este control' : 'la línea base no tiene este control') : (autoBase && !autoBase.ok ? `${base.motivo}: ${autoBase.motivo}` : base.motivo);
+      if (!known) push(s, 'no_verificado', { motivo: `errores en archivos no modificados; ${sinBase}`, ms: r.ms, code: r.code, output: r.output });
       else if (!fresh.length) push(s, 'aprobado', { motivo: `sin errores nuevos respecto de la línea base (${String(base.lb.en).slice(0, 10)})`, ms: r.ms });
       else push(s, 'fallido', { motivo: `${fresh.length} error(es) nuevo(s) respecto de la línea base`, ms: r.ms, code: r.code, output: r.output, firma: failureSignature(r.output, s.cwd) });
     } else if (r.code === 0 && s.nombre === 'tests') {
@@ -362,24 +370,85 @@ async function runSensors(root, changed, cfg) {
   return { ran: true, estado: c.estado, motivo: c.motivo, ok: verificado(c.estado), results };
 }
 
+const git = (args, cwd, timeout = 120000) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout });
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.angular', '.next', 'out', 'target', 'vendor']);
+
+/** Carpetas node_modules del proyecto (hasta 4 niveles), relativas a la raíz, para enlazarlas en la copia. */
+function depDirs(root) {
+  const out = [];
+  const walk = (rel, depth) => {
+    let ents;
+    try { ents = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return; }
+    if (ents.some(e => e.name === 'node_modules' && e.isDirectory())) out.push(path.join(rel, 'node_modules'));
+    if (depth >= 4) return;
+    for (const e of ents) if (e.isDirectory() && !e.name.startsWith('.') && !SKIP_DIRS.has(e.name)) walk(path.join(rel, e.name), depth + 1);
+  };
+  walk('', 0);
+  return out;
+}
+
 /**
- * Toma la línea base sobre el commit actual (árbol sin cambios en archivos de código): ejecuta los chequeos de
- * proyecto completo y guarda las huellas de sus errores. Así, después, un error «previo» se afirma con evidencia.
+ * Copia desechable del último commit (git worktree en la carpeta temporal del sistema, sin hooks), con las
+ * dependencias del proyecto enlazadas. No toca los archivos del usuario ni sus cambios sin commit.
+ * @returns {{dir:string, cleanup:Function}|{error:string}} dir = equivalente de `root` dentro de la copia
  */
-async function takeBaseline(root, cfg, codeFiles) {
+function snapshotHead(root) {
+  const top = git(['rev-parse', '--show-toplevel'], root, 10000);
+  if (top.status !== 0) return { error: 'no es un repositorio git' };
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(require('os').tmpdir(), 'sdd-linea-base-')));
+  const copy = path.join(base, 'copia');
+  const noHooks = path.join(base, 'sin-hooks');
+  fs.mkdirSync(noHooks);
+  const add = git(['-c', `core.hooksPath=${noHooks}`, 'worktree', 'add', '--detach', '--quiet', copy, 'HEAD'], root);
+  if (add.status !== 0) {
+    fs.rmSync(base, { recursive: true, force: true });
+    return { error: `no se pudo preparar la copia del commit (${String(add.stderr || '').trim().split('\n')[0] || 'git worktree'})` };
+  }
+  const dir = path.join(copy, path.relative(fs.realpathSync(top.stdout.trim()), fs.realpathSync(root)));
+  const links = [];
+  for (const rel of depDirs(root)) {
+    const to = path.join(dir, rel);
+    if (!fs.existsSync(path.dirname(to)) || fs.existsSync(to)) continue;
+    try { fs.symlinkSync(path.join(root, rel), to, IS_WIN ? 'junction' : 'dir'); links.push(to); } catch { /* sin enlace: la herramienta dirá si falta */ }
+  }
+  const cleanup = () => {
+    // Primero los enlaces (para no borrar nunca las dependencias reales), después la copia y su registro en git
+    for (const l of links) { try { fs.unlinkSync(l); } catch { try { fs.rmdirSync(l); } catch { /* ya no está */ } } }
+    git(['worktree', 'remove', '--force', copy], root);
+    try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* temporal: lo limpia el sistema */ }
+    git(['worktree', 'prune'], root);
+  };
+  return { dir, cleanup };
+}
+
+/** Archivos de código versionados (para planear los chequeos de proyecto completo de la línea base). */
+const trackedCode = root => { const r = git(['ls-files'], root, 30000); return r.status === 0 ? r.stdout.split('\n').filter(f => f && CODE_EXT.test(f)) : []; };
+
+/**
+ * Toma la línea base sobre el último commit: ejecuta los chequeos de proyecto completo en una copia temporal de ese
+ * commit (así no importa si hay cambios sin commit) y guarda las huellas de sus errores. Así, después, un error
+ * «previo» se afirma con evidencia.
+ */
+async function takeBaseline(root, cfg, codeFiles = trackedCode(root), { deadline = Date.now() + cfg.sensores.presupuestoSeg * 1000 } = {}) {
   const head = headOf(root);
   if (!head) return { ok: false, motivo: 'no es un repositorio git con commits' };
-  const steps = plan(root, codeFiles.slice(0, 2000), cfg).filter(s => !s.scoped);
+  const snap = snapshotHead(root);
+  if (snap.error) return { ok: false, motivo: snap.error };
   const controles = {};
-  const deadline = Date.now() + cfg.sensores.presupuestoSeg * 1000;
-  for (const s of steps) {
-    const left = deadline - Date.now();
-    if (left < 5000) break;
-    const r = await runShell(s.cmd, { cwd: s.cwd, env: s.env, timeoutMs: Math.min(cfg.sensores.timeoutSeg * 1000, left) });
-    if (r.timedOut || (r.code !== 0 && MISSING_TOOL.test(r.output.slice(0, 2000)))) continue;
-    controles[`${s.modulo}:${s.nombre}`] = { lineas: r.code === 0 ? [] : errorLines(r.output, s.cwd), code: r.code };
-  }
-  const data = { v: 1, commit: head, en: new Date().toISOString(), controles };
+  let steps = [];
+  let completa = true;
+  try {
+    steps = plan(snap.dir, codeFiles.slice(0, 2000), cfg).filter(s => !s.scoped);
+    for (const s of steps) {
+      const left = deadline - Date.now();
+      if (left < 5000) { completa = false; break; }
+      const r = await runShell(s.cmd, { cwd: s.cwd, env: s.env, timeoutMs: Math.min(cfg.sensores.timeoutSeg * 1000, left) });
+      if (r.timedOut) { completa = false; continue; }
+      if (r.code !== 0 && MISSING_TOOL.test(r.output.slice(0, 2000))) continue;
+      controles[`${s.modulo}:${s.nombre}`] = { lineas: r.code === 0 ? [] : errorLines(r.output, s.cwd), code: r.code };
+    }
+  } finally { snap.cleanup(); }
+  const data = { v: 1, commit: head, en: new Date().toISOString(), controles, completa };
   saveBaseline(root, data);
   return { ok: true, data, pasos: steps.length };
 }
