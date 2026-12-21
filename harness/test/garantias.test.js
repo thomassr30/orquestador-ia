@@ -154,8 +154,9 @@ test('APR-8: «~» y las variables de home no esquivan las rutas protegidas; un 
   }
   // El estado del harness se deniega por nombre, con o sin expandir
   assert.strictEqual(p.checkCommand('echo {} > ~/.sdd-orquestador/estado/x.json').decision, 'deny');
-  // Un destino que no se puede resolver aquí no se omite en silencio: se trata como escritura fuera del proyecto
-  assert.ok(p.checkCommand('echo x > $LOG_DIR/out.txt').critical, 'variable desconocida');
+  // Un destino que no se puede resolver es crear o modificar archivos: lo cubre el plan aprobado (el GATE lo frena antes)
+  assert.ok(!p.checkCommand('echo x > $LOG_DIR/out.txt').critical, 'variable desconocida: no es crítico');
+  assert.ok(require('../src/policy').mayWrite('echo x > $LOG_DIR/out.txt'), 'pero sigue siendo escritura para el GATE');
   assert.strictEqual(expandPath('$LOG_DIR/out.txt'), null);
   assert.strictEqual(expandPath('nota.txt'), 'nota.txt');
   assert.strictEqual(expandPath('~'), os.homedir());

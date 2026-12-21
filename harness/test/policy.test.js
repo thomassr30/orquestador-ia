@@ -177,10 +177,41 @@ test('destinos con variables: se resuelven las del mismo comando y, si solo falt
   assert.strictEqual(resolveTarget('/tmp/x/a_$r', { r: '$OTRA/../x' }), null, 'si el nombre queda con separadores sin resolver, no se adivina');
   assert.strictEqual(p.checkCommand('R=../../../etc/hosts; echo x > src/$R').critical, true, 'la ruta real cae fuera del proyecto');
   assert.strictEqual(resolveTarget('$SP/a', { SP: '$(mktemp -d)' }), null, 'sustituciones de comandos no se evalúan');
-  // De punta a punta: el temporal del sistema es libre; una carpeta sin resolver sigue preguntando
+  // De punta a punta: el temporal del sistema es libre; una carpeta sin resolver la cubre el plan aprobado
   assert.notStrictEqual(p.checkCommand(`SP="${tmpd}/sdd"; git diff > $SP/respaldo_$r.patch`).critical, true);
-  assert.strictEqual(p.checkCommand('git diff > $DESTINO/x.patch').critical, true);
+  assert.notStrictEqual(p.checkCommand('git diff > $DESTINO/x.patch').critical, true);
   assert.notStrictEqual(p.checkCommand('echo x > src/$nombre.txt').critical, true, 'dentro del proyecto con variable en el nombre');
+});
+
+test('plan aprobado: crear archivos con bucles y heredocs no pide confirmación; lo protegido y fuera del proyecto sí', () => {
+  const { writeTargets, mayWrite, loopVars, stripHeredocs } = require('../src/policy');
+  const widgets = `cd /tmp/proyecto/src/core/widgets && for P in ios android; do cat > $P/index.ts <<EOF
+import type { Widget } from 'expo-widgets';
+export const f = (a: Array<string>) => a.length > 0;
+if (x > \${limite}) rm -rf /;
+EOF
+done; cat ios/index.ts | sed -n 10,16p`;
+  const r = p.checkCommand(widgets);
+  assert.notStrictEqual(r.critical, true, 'el comando de los widgets queda cubierto por el plan');
+  assert.notStrictEqual(r.decision, 'deny');
+  assert.ok(mayWrite(widgets), 'antes de aprobar, el GATE lo sigue frenando');
+  assert.deepStrictEqual(loopVars('for P in ios "and roid"; do x; done'), { P: ['ios', 'and roid'] });
+  assert.deepStrictEqual(loopVars('for f in *.ts $X; do x; done'), { f: null });
+  // El cuerpo de un heredoc que va a un archivo no se lee como comandos
+  assert.deepStrictEqual(writeTargets(stripHeredocs('cat > a.ts <<\'EOF\'\nconst f = (a) => a > 0;\nEOF')), ['a.ts']);
+  // Los valores del bucle se juzgan uno a uno: lo protegido o fuera del proyecto sigue siendo crítico
+  assert.strictEqual(p.checkCommand('for D in src ~/.claude; do echo {} > $D/settings.json; done').critical, true);
+  assert.strictEqual(p.checkCommand('for D in src /etc; do echo x > $D/hosts; done').critical, true);
+  assert.strictEqual(p.checkCommand('for D in src .git; do echo x > $D/config; done').decision, 'deny');
+  // Si el heredoc lo recibe un intérprete o git, el cuerpo se sigue analizando
+  assert.strictEqual(p.checkCommand('bash <<EOF\nrm -rf /\nEOF').decision, 'deny');
+  assert.strictEqual(p.checkCommand('cat <<EOF | bash\nrm -rf /\nEOF').decision, 'deny');
+  assert.strictEqual(p.checkCommand('git commit -m "$(cat <<EOF\nfeat: x\nEOF\n)"').critical, true);
+  assert.strictEqual(p.checkCommand('git push origin main').critical, true, 'git de escritura sigue siendo crítico');
+  // GATE: una sustitución que solo lee no es escritura; una que escribe sí
+  assert.strictEqual(mayWrite('n=$(grep -n "x" src/a.js | cut -d: -f1); sed -n "1,5p" src/a.js'), false);
+  assert.strictEqual(mayWrite('x=$(sed -i s/a/b/ src/a.js)'), true);
+  assert.strictEqual(mayWrite('x=$(echo $(rm a))'), true, 'anidadas: se tratan como escritura');
 });
 
 test('bases de datos: borrar o reiniciar con ORM, migraciones, Docker o scripts del proyecto es decisión crítica', () => {

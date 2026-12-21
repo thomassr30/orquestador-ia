@@ -356,6 +356,60 @@ function assignments(cmd) {
   return vars;
 }
 
+/**
+ * Variables de bucles «for V in a b c; do …»: su lista de valores si todos son literales, o null si alguno es
+ * dinámico ($x, comodines, sustituciones), en cuyo caso el destino que la use no se resuelve.
+ */
+function loopVars(cmd) {
+  const vars = {};
+  for (const m of String(cmd || '').matchAll(/(?:^|[;&|\n(]\s*)for\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*?)\s*(?:;|\n)\s*do\b/g)) {
+    const vals = tokenize(m[2]);
+    vars[m[1]] = vals.length && vals.every(v => !/[$`*?[\]{}]/.test(v)) ? vals : null;
+  }
+  return vars;
+}
+
+/** Un destino por cada valor de las variables de bucle que usa (máximo 64; si son más, queda sin expandir). */
+function expandLoops(target, loops) {
+  let out = [target];
+  for (const [v, vals] of Object.entries(loops)) {
+    if (!vals) continue;
+    const re = new RegExp(`\\$\\{${v}\\}|\\$${v}(?!\\w)`, 'g');
+    out = out.flatMap(t => (t.search(re) >= 0 ? vals.map(x => t.replace(re, () => x)) : [t]));
+    if (out.length > 64) return [target];
+  }
+  return out;
+}
+
+/**
+ * Quita el cuerpo de los heredocs cuando lo recibe solo cat o tee (es texto que va a un archivo, no comandos):
+ * así «cat > a.ts <<EOF … (x) => x > 0 … EOF» no se lee como comandos ni redirecciones. Si el texto termina en un
+ * intérprete, en git o en una sustitución ($(cat <<EOF …)), el cuerpo se sigue analizando.
+ */
+function stripHeredocs(cmd) {
+  const lines = String(cmd || '').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    out.push(line);
+    const m = /(?:^|[^<])<<-?\s*(["']?)([A-Za-z_][\w-]*)\1/.exec(line);
+    if (!m) continue;
+    const head = line.slice(0, m.index + 1);
+    if (/\$\(|`/.test(head)) continue;
+    const pipeline = line.replace(/"[^"]*"|'[^']*'/g, '').split(/&&|\|\||;/).find(s => /<</.test(s)) || '';
+    const onlyData = pipeline.split('|').every(s => {
+      const t = normalizeSegment(s).tokens || [];
+      return /^(cat|tee)$/i.test(String(t[0] || '').replace(/^.*[\\/]/, ''));
+    });
+    if (!onlyData) continue;
+    const end = lines.findIndex((l, j) => j > i && l.trim() === m[2]);
+    if (end < 0) continue;
+    out.push(lines[end]);
+    i = end;
+  }
+  return out.join('\n');
+}
+
 /** Reemplaza $X y ${X} por los valores que el mismo comando les dio (hasta 3 pasadas, por variables encadenadas). */
 function substitute(target, vars) {
   let t = String(target || '');
@@ -454,9 +508,14 @@ function writeTargets(cmd) {
 
 /** ¿Puede el comando modificar archivos? (para el GATE: antes de aprobar, explorar sí, escribir no) */
 function mayWrite(cmd, extra = {}) {
-  const raw = String(cmd || '');
-  if (/\$\(|`/.test(raw)) return true;
-  return splitSegments(raw).some(seg => segmentMayWrite(seg, extra));
+  const raw = stripHeredocs(String(cmd || ''));
+  // Sustituciones simples $(…): se evalúa lo de adentro ($(grep …) lee; $(sed -i …) escribe). Las anidadas o con
+  // comillas invertidas no se analizan: se tratan como escritura.
+  const SUB = /\$\(([^()]*)\)/g;
+  const outer = raw.replace(SUB, 'SUSTITUCION');
+  if (/\$\(|`/.test(outer)) return true;
+  if ([...raw.matchAll(SUB)].some(m => mayWrite(m[1], extra))) return true;
+  return splitSegments(outer).some(seg => segmentMayWrite(seg, extra));
 }
 
 /** Clasifica un comando completo (posiblemente compuesto). El peor segmento decide. */
@@ -560,21 +619,24 @@ class Policy {
    * @returns {{decision:'allow'|'ask'|'deny', reason?:string, critical?:boolean}}
    */
   checkCommand(command) {
-    const r = classifyCommand(command, this.extra);
+    // El cuerpo de un heredoc que va a un archivo (cat/tee) es contenido, no comandos
+    const cmd = stripHeredocs(command);
+    const r = classifyCommand(cmd, this.extra);
     if (r.decision === 'deny') return r;
     // Lo que el comando escribe de forma reconocible pasa por las mismas protecciones que una edición
-    const vars = assignments(command);
-    for (const target of writeTargets(command)) {
-      const resolved = resolveTarget(target, vars);
-      if (!resolved) {
-        // No se puede saber dónde escribe: se trata como escritura fuera del proyecto (decisión del usuario).
-        if (r.decision === 'ask' && r.critical) continue;
-        return { decision: 'ask', critical: true, reason: `el comando escribe en un destino que el harness no puede resolver (${target}): puede caer fuera del proyecto o en una ruta protegida. Muéstrale al usuario la ruta final exacta antes de confirmar` };
-      }
-      const p = this.checkPath(resolved, 'write');
-      if (p.decision === 'deny') return { decision: 'deny', reason: `${p.reason} (tampoco por comandos)` };
-      if (p.decision === 'ask' && p.critical && !(r.decision === 'ask' && r.critical)) {
-        return { decision: 'ask', critical: true, reason: `${p.reason} — el comando escribe ${p.inside ? p.rel : p.abs}` };
+    const vars = assignments(cmd);
+    const loops = loopVars(cmd);
+    for (const target of writeTargets(cmd)) {
+      for (const t of expandLoops(target, loops)) {
+        const resolved = resolveTarget(t, vars);
+        // Sin poder resolver el destino, es crear o modificar archivos: lo cubre el plan aprobado (el GATE lo frena
+        // antes de aprobar). Lo que sí se resuelve pasa por las protecciones (.git, configuración, fuera del proyecto).
+        if (!resolved) continue;
+        const p = this.checkPath(resolved, 'write');
+        if (p.decision === 'deny') return { decision: 'deny', reason: `${p.reason} (tampoco por comandos)` };
+        if (p.decision === 'ask' && p.critical && !(r.decision === 'ask' && r.critical)) {
+          return { decision: 'ask', critical: true, reason: `${p.reason} — el comando escribe ${p.inside ? p.rel : p.abs}` };
+        }
       }
     }
     return r;
@@ -630,4 +692,4 @@ class Policy {
   }
 }
 
-module.exports = { Policy, splitSegments, normalizeSegment, classifyCommand, matchPattern, tokenize, secretReference, mayWrite, writeTargets, expandPath, resolveTarget, assignments };
+module.exports = { Policy, splitSegments, normalizeSegment, classifyCommand, matchPattern, tokenize, secretReference, mayWrite, writeTargets, expandPath, resolveTarget, assignments, loopVars, stripHeredocs };

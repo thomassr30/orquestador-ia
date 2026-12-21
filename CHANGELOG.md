@@ -2,6 +2,11 @@
 
 ## Sin publicar
 
+### Con el plan aprobado, crear o modificar archivos por comandos ya no pide confirmación
+- **El problema:** un comando como `for P in ios android; do cat > $P/index.ts <<EOF … EOF; done` pedía confirmación crítica aunque el plan estuviera aprobado. El harness no resolvía `$P` y trataba cualquier destino sin resolver como escritura fuera del proyecto. Además leía el cuerpo de los heredocs como comandos (un `(a) => a > 0` de TypeScript contaba como redirecciones), y el GATE frenaba lecturas con `$(…)` como `n=$(grep …)`.
+- **Ahora:** las variables de bucle `for` con valores literales se resuelven por cada valor y cada ruta pasa por las protecciones de siempre. El cuerpo de un heredoc que recibe solo `cat` o `tee` es contenido (si lo recibe un intérprete, git o una sustitución, se sigue analizando). Un destino que aun así no se resuelve lo cubre el plan aprobado, igual que una edición. En el GATE, `$(…)` se juzga por el comando de adentro.
+- **Sin cambios:** el git de escritura, borrar, la configuración del harness, de los hooks y de MCP, los secretos y escribir en una ruta reconocible fuera del proyecto siguen pidiendo confirmación o se bloquean.
+
 ### Desinstalar: conservar los datos o eliminar el harness por completo
 - Desde que la memoria vive en `~/.sdd-orquestador/proyectos/`, `--uninstall` la borraba junto con todo el directorio. Ahora la conserva (como `harness.json`); `--uninstall --borrar-memoria` la borra también.
 - **Nuevo `--uninstall --todo`:** elimina el harness por completo: lo de cada herramienta, `~/.sdd-orquestador` entera (configuración, memoria, estado, puntos de restauración) los respaldos `*.bak-sdd` y la actualización automática del repositorio del orquestador (`core.hooksPath`). Muestra una vista previa y solo borra con `--confirmar` (o respondiendo «s» en la terminal). No toca los repositorios ni los servidores MCP; avisa de las carpetas `.sdd/` de los proyectos.
