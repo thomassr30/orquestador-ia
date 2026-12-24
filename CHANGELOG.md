@@ -2,6 +2,11 @@
 
 ## Sin publicar
 
+### Claude Code Desktop: el panel de pasos ya no pide confirmación
+- **El problema:** Claude Code Desktop trae un servidor MCP interno, `ccd_turn`, cuya herramienta `update_plan` avanza la lista de pasos del panel. Por el verbo `update`, el harness la trataba como una escritura en un servidor externo y pedía confirmación crítica en cada paso.
+- **Ahora:** `ccd_turn` queda entre los servidores libres, junto a Playwright, Chrome DevTools y Context7: solo actualiza la interfaz del cliente.
+- **Sin cambios:** cualquier otro servidor MCP que escribe o ejecuta sigue pidiendo confirmación (incluidos los conectores de claude.ai y la publicación de artefactos).
+
 ### La línea base se toma sola, también con cambios sin commit
 - **El problema:** `linea-base` se negaba a correr con cambios sin commit, que es justo la situación al terminar un desarrollo. El agente terminaba pidiéndole al usuario que la tomara, y los sensores dejaban «no verificado» cualquier error previo.
 - **Ahora:** se toma en una copia temporal del último commit (`git worktree` desechable en la carpeta temporal del sistema, con `node_modules` enlazado y sin hooks), así que no importa si hay cambios ni los toca. Si al terminar aparecen errores en archivos no modificados y falta la línea base del commit actual, los sensores la toman solos con el tiempo que queda y comparan: mismos errores → aprobado, nuevos → fallido. El agente ya no se la pide al usuario.

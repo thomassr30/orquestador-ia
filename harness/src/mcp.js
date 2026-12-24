@@ -6,8 +6,11 @@
 //    confirmación en vez de bloquearse, como dicen las skills tracker-common y tracker-azure-boards.
 //  - Cualquier otro servidor: acciones que escriben o ejecutan piden confirmación (decisión crítica).
 //  - Servidores del propio orquestador (navegador y documentación) quedan libres: el flujo browser los usa sin parar.
+//  - Servidores internos del cliente que solo actualizan su propia interfaz también quedan libres: `ccd_turn`
+//    es el de Claude Code Desktop (update_plan avanza la lista de pasos del panel en cada paso; no toca
+//    archivos ni servicios externos). Pedir confirmación ahí interrumpía al usuario a cada rato.
 
-const FREE_SERVERS = ['playwright', 'chrome-devtools', 'chrome_devtools', 'context7'];
+const FREE_SERVERS = ['playwright', 'chrome-devtools', 'chrome_devtools', 'context7', 'ccd_turn'];
 // Alias habituales incluidos a propósito: la decisión no debe depender del nombre que cada quien le ponga al
 // servidor en su configuración («azure-devops» y «ado» son el mismo MCP oficial de Azure DevOps).
 const FORGE_SERVER = /(github|gitlab|bitbucket|gitea|azure[-_]?(devops|repos|boards)|\bado\b|azdo|vsts|tfs)/i;

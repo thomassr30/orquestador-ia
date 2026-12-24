@@ -67,6 +67,14 @@ test('la configuración manda sobre todo lo anterior', () => {
   assert.strictEqual(d('playwright', 'browser_click').decision, 'allow', 'servidores del orquestador');
 });
 
+test('Claude Code Desktop: el panel de pasos (ccd_turn) pasa libre; otro servidor con update_* sigue confirmándose', () => {
+  assert.deepStrictEqual(parseMcpName('mcp__ccd_turn__update_plan'), { server: 'ccd_turn', tool: 'update_plan' });
+  assert.strictEqual(classifyMcp({ server: 'ccd_turn', tool: 'update_plan', args: { advance: true } }).decision, 'allow');
+  const r = d('otro-servidor', 'update_plan');
+  assert.strictEqual(r.decision, 'ask', 'la regla general no se afloja');
+  assert.ok(r.critical);
+});
+
 test('wiki, planes de prueba y pipelines de una forja: confirmación, no bloqueo', () => {
   for (const [tool, args] of [['wiki', { action: 'upsert_page' }], ['wiki_upsert_page', {}],
     ['testplan_test_case_write', { action: 'create' }], ['pipelines_write', { action: 'run_pipeline' }]]) {
