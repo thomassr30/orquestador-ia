@@ -126,7 +126,7 @@ test('doctor por niveles: sintética sin eventos → no confirmada; con eventos 
   assert.strictEqual(d1.clientes.claude.nivel, 'sintetica');
   assert.strictEqual(d1.clientes.claude.confirmacion, null);
   assert.deepStrictEqual(d1.clientes.claude.niveles, { configuracion: true, ejecutable: true, sintetica: true, eventosReales: false });
-  assert.strictEqual(d1.clientes.claude.prueba.sintetica.critica, true, 'git push pide la confirmación nativa');
+  assert.strictEqual(d1.clientes.claude.prueba.sintetica.critica, true, 'borrar pide la confirmación nativa');
   assert.strictEqual(d1.clientes.codex.instalado, false);
   assert.match(d1.aviso, /no son un sandbox/);
   assert.ok(!fs.existsSync(path.join(sddHome, 'observado.json')), 'la prueba sintética de doctor no registra eventos reales');

@@ -1,5 +1,5 @@
 'use strict';
-// Git y commit con confirmación,mensajes de commit sin atribución y "sin sdd" para toda la conversación.
+// Git sin confirmación salvo lo que borra, mensajes de commit sin atribución y "sin sdd" para toda la conversación.
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
@@ -15,24 +15,27 @@ const hook = (host, ev, input) => {
   return r.stdout.trim() ? JSON.parse(r.stdout) : null;
 };
 
-test('git por herramienta: Claude Code pregunta con su diálogo; Codex deja la aprobación a sus reglas; commit con confirmación y sin atribución', () => {
+test('git por herramienta: lo normal pasa sin preguntar, lo que descarta trabajo se confirma y la atribución se bloquea', () => {
   const dir = project({ 'a.js': '' });
   const bash = (host, command) => hook(host, 'PreToolUse', { session_id: 'g', cwd: dir, tool_name: 'Bash', tool_input: { command } });
-  assert.strictEqual(bash('claude', 'git push origin main').hookSpecificOutput.permissionDecision, 'ask');
-  assert.strictEqual(bash('codex', 'git push origin main'), null, 'Codex: la regla "prompt" pide la aprobación nativa');
-  assert.strictEqual(bash('codex', 'git reset --hard HEAD~1').hookSpecificOutput.permissionDecision, 'deny', 'destructivo: confirmación en el chat con explicación');
-  assert.strictEqual(bash('claude', 'git commit -m "fix: x"').hookSpecificOutput.permissionDecision, 'ask', 'commit: confirmación crítica');
-  assert.strictEqual(bash('codex', 'git commit -m "fix: x"'), null, 'Codex: commit con su regla "prompt"');
-  assert.strictEqual(bash('codex', 'git commit --amend --no-edit').hookSpecificOutput.permissionDecision, 'deny', 'amend: confirmación en el chat con explicación');
+  for (const c of ['git push origin main', 'git commit -m "fix: x"', 'git commit --amend --no-edit', 'cd . && git add . && git commit -m x && git push']) {
+    assert.strictEqual(bash('claude', c).hookSpecificOutput.permissionDecision, 'allow', `Claude Code no muestra su diálogo: ${c}`);
+    assert.strictEqual(bash('codex', c), null, `Codex: sin objeción del harness: ${c}`);
+  }
+  assert.strictEqual(bash('claude', 'git reset --hard HEAD~1').hookSpecificOutput.permissionDecision, 'ask');
+  assert.strictEqual(bash('codex', 'git reset --hard HEAD~1').hookSpecificOutput.permissionDecision, 'deny', 'Codex: confirmación en el chat con explicación');
   for (const host of ['claude', 'codex']) {
     const r = bash(host, 'git commit -m "feat: x\\n\\nCo-Authored-By: Claude <noreply@anthropic.com>"').hookSpecificOutput;
     assert.strictEqual(r.permissionDecision, 'deny', host);
     assert.match(String(r.permissionDecisionReason), /quita la línea de atribución/, host);
   }
-  // Con el plan pendiente, git sigue disponible con confirmación (para resolver problemas de git)
+  // Con el plan pendiente, git sigue disponible (para resolver problemas de git), salvo aplicar un parche
   hook('claude', 'UserPromptSubmit', { session_id: 'g', cwd: dir, prompt: 'agrega un filtro por fecha' });
-  assert.strictEqual(bash('claude', 'git stash pop').hookSpecificOutput.permissionDecision, 'ask');
-  assert.strictEqual(bash('claude', 'git stash'), null, 'git stash (push) es local y recuperable: sin confirmación');
+  assert.strictEqual(bash('claude', 'git stash pop').hookSpecificOutput.permissionDecision, 'allow');
+  assert.strictEqual(bash('claude', 'git commit -m "$(cat <<\'EOF\'\nfeat(x): y\nEOF\n)"').hookSpecificOutput.permissionDecision, 'allow');
+  const parche = bash('claude', 'git apply cambio.patch').hookSpecificOutput;
+  assert.strictEqual(parche.permissionDecision, 'deny');
+  assert.match(parche.permissionDecisionReason, /GATE del harness/);
 });
 
 test('detecta líneas de atribución de cualquier IA, no las de personas ni menciones en texto', () => {

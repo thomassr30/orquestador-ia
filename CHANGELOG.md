@@ -2,6 +2,15 @@
 
 ## Sin publicar
 
+### Apruebas el plan una vez: el trabajo corre completo y solo se confirma lo que borra
+- **El problema:** las confirmaciones detenían el trabajo a mitad del plan. En un proyecto real fueron 178 en nueve días: 105 por `send_message`, una herramienta interna de Claude Code; 14 por la carpeta de borradores de la propia sesión; 13 por abrir páginas de documentación; 9 por la red local, y solo 11 por git.
+- **Con el plan aprobado (o «directo»):** dependencias, comandos que el harness no reconoce y escrituras en otras carpetas del usuario corren sin preguntar. En Claude Code y Copilot el harness responde `allow`, así tampoco pregunta la herramienta. Un pedido nuevo exige otra vez su plan.
+- **Git normal, sin confirmación:** commit, push, pull, merge, rebase, ramas, `stash`, tags. Antes de uno que puede cambiar archivos se guarda un punto de restauración. Las instrucciones ya no le piden a la IA detenerse a preguntar; hace commit o push solo si se lo pides o está en el plan.
+- **Siempre se confirma:** borrar archivos o datos, el git que descarta trabajo (`reset --hard`, `clean`, `restore`, `push --force`, borrar ramas, tags o stashes; ahora también con banderas agrupadas, como `push -uf`), alias de git, infraestructura, bases de datos, publicar, `sudo`, MCP de terceros que escriben y la configuración del harness. Ahora también los borrados en código en línea (`node -e`, `python3 - <<EOF`) y los verbos `trash`, `purge` o `destroy` de un MCP.
+- **Falsas alarmas corregidas:** el MCP `claude-code-remote`; `/tmp` en macOS y Linux; `$(cmd 2>/dev/null)`; IP privadas y variables del propio comando; rutas largas de documentación; y el mensaje de un commit o el código de Python leídos como si fueran comandos de shell.
+- **Para volver a lo anterior:** `"permisos": { "confirmaciones": "siempre" }`, global o por proyecto. El modo `estricto` lo implica.
+- **Al actualizar:** reinstala (`npm run install-global`) para que los permisos nativos de Claude Code, Codex y OpenCode dejen de preguntar por el git normal.
+
 ### Claude Code Desktop: el panel de pasos ya no pide confirmación
 - **El problema:** Claude Code Desktop trae un servidor MCP interno, `ccd_turn`, cuya herramienta `update_plan` avanza la lista de pasos del panel. Por el verbo `update`, el harness la trataba como una escritura en un servidor externo y pedía confirmación crítica en cada paso.
 - **Ahora:** `ccd_turn` queda entre los servidores libres, junto a Playwright, Chrome DevTools y Context7: solo actualiza la interfaz del cliente.

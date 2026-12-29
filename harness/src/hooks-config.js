@@ -87,16 +87,18 @@ function copilot(home) {
 /** Reglas nativas de Codex (~/.codex/rules/): red de seguridad aunque los hooks aún no estén aprobados. */
 function codexRules(home) {
   const rule = (words, decision, why) => `prefix_rule(pattern = ${JSON.stringify(words)}, decision = "${decision}", justification = ${JSON.stringify(why)})`;
-  const commit = 'Orquestador SDD: crea un commit. Apruébalo solo si viste el mensaje (sin líneas de atribución de IA) y los archivos que incluye.';
-  const git = 'Orquestador SDD: modifica el repositorio git. Apruébalo solo si entiendes el efecto.';
+  const git = 'Orquestador SDD: git que no borra ni descarta trabajo.';
+  const borra = 'Orquestador SDD: borra o descarta trabajo de git, o publica una versión. Apruébalo solo si entiendes qué se pierde o se publica.';
   const forge = 'Orquestador SDD: la escritura en GitHub/GitLab la hace el usuario. Sugiérelo como texto.';
   const own = home ? ownScriptPerms(home).codex : null;
   return [
     '# Orquestador SDD — reglas de comandos para Codex. Generado por install.js; se reemplaza al reinstalar.',
-    '# commit y el resto de git con tu aprobación · escritura en GitHub/GitLab bloqueada.',
-    ...R.GIT_COMMIT.map(c => rule(['git', ...c.split(' ')], 'prompt', commit)),
-    ...R.COMMIT_TOOLS.map(c => rule(c.split(' '), 'prompt', commit)),
-    ...R.GIT_WRITE.map(c => rule(['git', ...c.split(' ')], 'prompt', git)),
+    '# git sin preguntar, salvo lo que borra o descarta trabajo · escritura en GitHub/GitLab bloqueada.',
+    '# Si coinciden varias reglas, Codex aplica la más restrictiva: «git push» pasa y «git push --force» pregunta.',
+    ...[...R.GIT_LOCAL, ...R.GIT_COMMIT, ...R.GIT_WRITE].map(c => rule(['git', ...c.split(' ')], 'allow', git)),
+    ...R.COMMIT_TOOLS.map(c => rule(c.split(' '), 'allow', git)),
+    ...R.GIT_DELETE.map(c => rule(['git', ...c.split(' ')], 'prompt', borra)),
+    ...R.RELEASE_TOOLS.map(c => rule(c.split(' '), 'prompt', borra)),
     ...R.FORGE_WRITE.map(c => rule(c.split(' '), 'forbidden', forge)),
     ...(own ? [
       '# Scripts propios del orquestador (estado, memoria, registro del trabajo) sin preguntar; lo que decide el usuario, con su aprobación.',

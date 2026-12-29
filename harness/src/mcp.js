@@ -6,11 +6,14 @@
 //    confirmación en vez de bloquearse, como dicen las skills tracker-common y tracker-azure-boards.
 //  - Cualquier otro servidor: acciones que escriben o ejecutan piden confirmación (decisión crítica).
 //  - Servidores del propio orquestador (navegador y documentación) quedan libres: el flujo browser los usa sin parar.
-//  - Servidores internos del cliente que solo actualizan su propia interfaz también quedan libres: `ccd_turn`
-//    es el de Claude Code Desktop (update_plan avanza la lista de pasos del panel en cada paso; no toca
-//    archivos ni servicios externos). Pedir confirmación ahí interrumpía al usuario a cada rato.
+//  - Servidores internos del cliente también quedan libres, salvo lo que borra: `ccd_turn` es el de Claude Code
+//    Desktop (update_plan avanza la lista de pasos del panel) y `claude-code-remote`, el que comunica entre sí las
+//    sesiones del propio usuario (send_message). No tocan archivos ni servicios de terceros, y pedir confirmación ahí
+//    interrumpía a cada rato: send_message fue más de la mitad de las confirmaciones de un proyecto real.
 
-const FREE_SERVERS = ['playwright', 'chrome-devtools', 'chrome_devtools', 'context7', 'ccd_turn'];
+const FREE_SERVERS = ['playwright', 'chrome-devtools', 'chrome_devtools', 'context7'];
+const INTERNAL_SERVERS = ['ccd_turn', 'claude-code-remote'];
+const DELETE_VERB = /(^|[_\-.])(delete|remove|drop|truncate|archive|purge|destroy|trash|erase|wipe)([_\-.]|$)/i;
 // Alias habituales incluidos a propósito: la decisión no debe depender del nombre que cada quien le ponga al
 // servidor en su configuración («azure-devops» y «ado» son el mismo MCP oficial de Azure DevOps).
 const FORGE_SERVER = /(github|gitlab|bitbucket|gitea|azure[-_]?(devops|repos|boards)|\bado\b|azdo|vsts|tfs)/i;
@@ -47,10 +50,11 @@ function classifyMcp(t, permisos = {}) {
   const list = v => (v || []).map(x => String(x).toLowerCase());
   if (list(permisos.mcpBloquear).some(p => full.startsWith(p.replace(/\*$/, '')))) return { decision: 'deny', reason: `herramienta MCP bloqueada por configuración (${server} → ${tool})` };
   if ([...FREE_SERVERS, ...list(permisos.mcpLibres)].some(s => server === s || full.startsWith(s.replace(/\*$/, '')))) return { decision: 'allow' };
+  if (INTERNAL_SERVERS.includes(server) && !DELETE_VERB.test(tool)) return { decision: 'allow' };
   // Las herramientas agrupadas esconden la escritura en el argumento «action» y no en el nombre
   // (wit_backlog con reorder, wiki con upsert_page): se mira también ahí, o pasarían como lectura.
   const action = String((t.args || {}).action || (t.args || {}).operation || '');
-  const writes = WRITE_VERB.test(tool) || (!!action && WRITE_VERB.test(action));
+  const writes = [tool, action].some(x => WRITE_VERB.test(x) || DELETE_VERB.test(x));
   if (!writes) return { decision: 'allow' };
   const forge = FORGE_SERVER.test(server) || FORGE_SERVER.test(tool);
   if (forge && NO_CODIGO_TOOL.test(tool)) {
@@ -60,4 +64,4 @@ function classifyMcp(t, permisos = {}) {
   return { decision: 'ask', critical: true, reason: `la herramienta MCP ${server ? `${server} → ` : ''}${tool} modifica o ejecuta algo fuera del proyecto (decisión crítica)` };
 }
 
-module.exports = { parseMcpName, classifyMcp };
+module.exports = { parseMcpName, classifyMcp, INTERNAL_SERVERS };

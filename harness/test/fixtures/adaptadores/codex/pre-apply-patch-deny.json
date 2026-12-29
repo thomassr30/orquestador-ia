@@ -13,7 +13,6 @@
     "host": "codex",
     "event": "pre",
     "nativeAsk": false,
-    "nativeGitAsk": true,
     "sessionId": "x1",
     "tool": {
       "kind": "edit",

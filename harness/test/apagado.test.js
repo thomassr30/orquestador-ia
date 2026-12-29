@@ -71,13 +71,14 @@ test('el interruptor vive fuera del repositorio y un archivo ilegible deja el ha
 
 // ---------- nivel flujo ----------
 
-test('flujo: ya no pide plan, pero git y secretos siguen controlados (y encendido sí los pide)', async () => {
+test('flujo: ya no pide plan, pero borrar y los secretos siguen controlados (y encendido sí los pide)', async () => {
   const d = project({ 'a.js': '1' });
   await E(d, 'prompt', { prompt: 'agrega la exportación a Excel en el listado de clientes' });
   assert.ok((await E(d, 'pre', edit('a.js'))).decision, 'encendido: el GATE frena la edición sin plan aprobado');
   Ap.apagar(d, 'flujo');
   assert.strictEqual((await E(d, 'pre', edit('a.js'))).decision, 'allow', 'flujo: edita directo (sin el diálogo nativo)');
-  assert.strictEqual((await E(d, 'pre', shell('git push origin main'))).decision, 'ask', 'git sigue pidiendo confirmación');
+  assert.strictEqual((await E(d, 'pre', shell('rm -r src'))).decision, 'ask', 'borrar sigue pidiendo confirmación');
+  assert.strictEqual((await E(d, 'pre', shell('npm install x'))).decision, 'ask', 'sin GATE no hay plan que cubra las dependencias');
   assert.ok((await E(d, 'pre', edit(path.join(d, '.env'), ['K=1']))).decision, 'los archivos de secretos siguen protegidos');
 });
 
@@ -118,7 +119,7 @@ test('flujo: la IA recibe el aviso al iniciar la sesión y, si ya estaba abierta
 test('todo: el harness no decide nada y solo avisa al iniciar la sesión', async () => {
   const d = conCfg();
   Ap.apagar(d, 'todo');
-  assert.strictEqual(await E(d, 'pre', shell('git push origin main')), null);
+  assert.strictEqual(await E(d, 'pre', shell('rm -r src')), null);
   assert.strictEqual(await E(d, 'pre', edit(path.join(d, '.env'), ['K=1'])), null, 'tampoco protege secretos');
   assert.strictEqual(await E(d, 'prompt', { prompt: 'agrega un botón de exportar' }), null);
   assert.strictEqual(await E(d, 'post', edit('a.js')), null);
@@ -133,7 +134,7 @@ test('todo: si el usuario enciende con la sesión abierta, la IA se entera en el
   await E(d, 'session', { source: 'startup', sessionId: 'viva' });
   Ap.encender(d);
   assert.match((await E(d, 'prompt', { sessionId: 'viva', prompt: 'seguimos' })).context, /volvió a encender el harness/);
-  assert.ok((await E(d, 'pre', shell('git push origin main'))).decision, 'las protecciones vuelven');
+  assert.strictEqual((await E(d, 'pre', shell('rm -r src'))).decision, 'ask', 'las protecciones vuelven');
 });
 
 // ---------- la IA no puede apagar su propio control ----------

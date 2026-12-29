@@ -107,8 +107,10 @@ test('cerrar: avisa de lo que se perdería y no quita sin confirmar', () => {
   assert.throws(() => W.close(d, 'no-existe'), /no encontré ese worktree/);
 });
 
-test('los subcomandos que escriben los decide el usuario, y se anuncian antes de pedir el sí', () => {
-  const p = new Policy({ root: repo() });
+test('worktree: crear y mezclar son git normal; quitar una carpeta se confirma y se anuncia antes del sí', () => {
+  const root = repo();
+  const libre = new Policy({ root });
+  const p = new Policy({ root, config: { confirmaciones: 'siempre' } });
   const cmd = s => `node "$HOME/.sdd-orquestador/bin/sdd-harness.js" worktree ${s}`;
   // Cada uno dice qué hace en concreto, no un permiso genérico: el usuario lo lee en el diálogo de su cliente
   const casos = [
@@ -123,6 +125,8 @@ test('los subcomandos que escriben los decide el usuario, y se anuncian antes de
     assert.match(r.reason, re, s);
     assert.match(r.reason, /Antes del sí, dile en una o dos líneas qué vas a hacer y por qué ahora/, `${s}: se anuncia antes de pedir permiso`);
   }
+  for (const s of ['nuevo f/login-500', 'sincronizar --confirmar']) assert.strictEqual(libre.checkCommand(cmd(s)).decision, 'allow', s);
+  assert.ok(libre.checkCommand(cmd('cerrar f/x --confirmar')).critical, 'quitar borra una carpeta: siempre se confirma');
   // Leer y las vistas previas no molestan
   for (const s of ['listar', 'sincronizar', 'cerrar f/x']) {
     assert.strictEqual(p.checkCommand(cmd(s)).decision, 'allow', s);

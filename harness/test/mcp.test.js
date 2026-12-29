@@ -75,6 +75,13 @@ test('Claude Code Desktop: el panel de pasos (ccd_turn) pasa libre; otro servido
   assert.ok(r.critical);
 });
 
+test('sesiones propias de Claude (claude-code-remote): enviar un mensaje pasa libre; borrar o detener se confirma', () => {
+  for (const tool of ['send_message', 'list_events']) assert.strictEqual(d('claude-code-remote', tool).decision, 'allow', tool);
+  for (const tool of ['delete_session', 'archive_session']) assert.ok(d('claude-code-remote', tool).critical, tool);
+  for (const tool of ['trash_message', 'purge_cache']) assert.ok(d('correo', tool).critical, `borrar se confirma aunque el verbo no sea «delete»: ${tool}`);
+  assert.ok(d('slack', 'send_message').critical, 'el mismo nombre en un servicio de terceros sigue confirmándose');
+});
+
 test('wiki, planes de prueba y pipelines de una forja: confirmación, no bloqueo', () => {
   for (const [tool, args] of [['wiki', { action: 'upsert_page' }], ['wiki_upsert_page', {}],
     ['testplan_test_case_write', { action: 'create' }], ['pipelines_write', { action: 'run_pipeline' }]]) {

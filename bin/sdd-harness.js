@@ -249,8 +249,7 @@ function pruebaComando(id, text, CAP) {
     const r1 = run(p.pre, p.entrada(sb.proj, 'gh pr create --title prueba'));
     if (!r1.ok) return { ejecutable: false, motivo: r1.error };
     const deny = p.decision(r1.json)[0] === 'deny';
-    // Git de escritura con aprobación nativa del cliente (Codex): el hook no decide; se prueba con otro comando crítico
-    const critico = (mod.parse(p.pre, p.entrada(sb.proj, 'x'), {}) || {}).nativeGitAsk ? 'kubectl apply -f k8s/' : 'git push origin main';
+    const critico = 'rm -r carpeta-de-prueba'; // borrar siempre se confirma, con cualquier configuración
     const r2 = run(p.pre, p.entrada(sb.proj, critico));
     const [d2, why2] = p.decision(r2.json);
     const nativa = mod.capacidades.aprobacion === 'nativa';

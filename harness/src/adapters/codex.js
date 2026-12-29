@@ -9,7 +9,7 @@ function parse(native, input) {
   const event = EVENTS[native];
   if (!event) return null;
   return {
-    host: 'codex', event, nativeAsk: false, nativeGitAsk: true, canRewrite: true, toolInput: input.tool_input,
+    host: 'codex', event, nativeAsk: false, canRewrite: true, toolInput: input.tool_input,
     root: resolveRoot(input.cwd),
     sessionId: input.session_id,
     source: input.source,
@@ -51,7 +51,7 @@ const capacidades = {
   bloqueoPrevio: 'parcial', aprobacion: 'chat', finDeTurno: 'bloquea', compactacion: 'reinyecta', resultados: 'ediciones', sesion: 'si', consumo: 'no_disponible', aislamiento: 'desconocido',
   notas: {
     bloqueoPrevio: 'PreToolUse → permissionDecision deny (codex.js:29), pero el hook cubre Bash, apply_patch y MCP (codex.js:3); Codex no ejecuta hooks nuevos hasta aprobarlos en /hooks (install.js:360)',
-    aprobacion: 'sin "ask" en PreToolUse: deny + confirmación en el chat ligada a la acción (codex.js:12, codex.js:29); PermissionRequest aprueba sin diálogo las ediciones que el harness valida (core.js onPermission); git de escritura lo confirma Codex con sus reglas "prompt" (codex.js:12 nativeGitAsk, hooks-config.js:95)',
+    aprobacion: 'sin "ask" en PreToolUse: deny + confirmación en el chat ligada a la acción (codex.js:12, codex.js:29); PermissionRequest aprueba sin diálogo las ediciones que el harness valida (core.js onPermission); git que borra lo pregunta además Codex con sus reglas "prompt" (hooks-config.js codexRules)',
     finDeTurno: 'Stop → decision block (codex.js:33)',
     compactacion: 'SessionStart con matcher compact recibe el contexto de nuevo (hooks-config.js:28, codex.js:36-37)',
     resultados: 'PostToolUse solo en apply_patch|Edit|Write (hooks-config.js:31)',

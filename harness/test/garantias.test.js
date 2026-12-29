@@ -88,16 +88,16 @@ test('APR-1: una aprobación MCP vale solo para esos argumentos y una vez', asyn
 
 test('D3: con varias pendientes, «sí» solo no aprueba ninguna; «sí 2» aprueba solo esa; «sí a todas», todas', async () => {
   const d = project({});
-  await E(d, 's', 'pre', shell('git push origin main'));
+  await E(d, 's', 'pre', shell('rm -r build'));
   await E(d, 's', 'pre', shell('npm install left-pad'));
   assert.match((await E(d, 's', 'prompt', { prompt: 'sí' })).context, /Hay 2 acciones esperando confirmación/);
-  assert.strictEqual(decision(await E(d, 's', 'pre', shell('git push origin main'))), 'deny');
+  assert.strictEqual(decision(await E(d, 's', 'pre', shell('rm -r build'))), 'deny');
   await E(d, 's', 'prompt', { prompt: 'sí 2' });
   assert.strictEqual(await E(d, 's', 'pre', shell('npm install left-pad')), null);
-  assert.strictEqual(decision(await E(d, 's', 'pre', shell('git push origin main'))), 'deny');
+  assert.strictEqual(decision(await E(d, 's', 'pre', shell('rm -r build'))), 'deny');
   await E(d, 's', 'pre', shell('npm install left-pad'));
   await E(d, 's', 'prompt', { prompt: 'sí a todas' });
-  assert.strictEqual(await E(d, 's', 'pre', shell('git push origin main')), null);
+  assert.strictEqual(await E(d, 's', 'pre', shell('rm -r build')), null);
   assert.strictEqual(await E(d, 's', 'pre', shell('npm install left-pad')), null);
 });
 
@@ -117,10 +117,10 @@ test('APR-4: dos procesos en paralelo no consumen la misma aprobación', async (
   const trials = 6;
   for (let i = 0; i < trials; i++) {
     const d = project({}); const sid = `r${i}`;
-    await E(d, sid, 'pre', shell('git push origin main'));
+    await E(d, sid, 'pre', shell('rm -r build'));
     await E(d, sid, 'prompt', { prompt: 'sí' });
     const at = Date.now() + 1500;
-    const code = `const c=require(${JSON.stringify(path.join(REPO, 'harness', 'src', 'core'))});while(Date.now()<${at});c.handle({event:'pre',root:${JSON.stringify(d)},sessionId:'${sid}',host:'codex',nativeAsk:false,tool:{kind:'shell',name:'Bash',command:'git push origin main',paths:[]}}).then(o=>console.log(o?o.decision:'permitido'))`;
+    const code = `const c=require(${JSON.stringify(path.join(REPO, 'harness', 'src', 'core'))});while(Date.now()<${at});c.handle({event:'pre',root:${JSON.stringify(d)},sessionId:'${sid}',host:'codex',nativeAsk:false,tool:{kind:'shell',name:'Bash',command:'rm -r build',paths:[]}}).then(o=>console.log(o?o.decision:'permitido'))`;
     const rs = await Promise.all([0, 1].map(() => new Promise(res => { const k = spawn(NODE, ['-e', code], { env: process.env }); let s = ''; k.stdout.on('data', x => { s += x; }); k.on('close', () => res(s.trim())); })));
     assert.strictEqual(rs.filter(x => x === 'permitido').length, 1, `intento ${i}: ${rs.join(', ')}`);
   }
@@ -207,7 +207,7 @@ test('EST-2: sin candado no se escribe; la acción crítica se deniega en vez de
   fs.writeFileSync(`${file}.lock`, JSON.stringify({ pid: process.pid, token: 'otro', en: Date.now() }));
   assert.throws(() => S.updateState(d, 's', s => { s.x = 1; }), e => e.code === 'candado');
   assert.strictEqual(S.readState(d, 's').x, undefined);
-  assert.match((await E(d, 's', 'pre', shell('git push origin main'))).reason, /estado del harness no está disponible/);
+  assert.match((await E(d, 's', 'pre', shell('rm -r build'))).reason, /estado del harness no está disponible/);
   fs.writeFileSync(`${file}.lock`, JSON.stringify({ pid: 2 ** 22 + 12345, token: 'muerto', en: Date.now() }));
   const t0 = Date.now();
   S.updateState(d, 's', s => { s.x = 2; });
@@ -233,7 +233,7 @@ test('FAIL-1/D4: error interno → lo crítico se deniega (o se pregunta con di�
     return JSON.parse(spawnSync(NODE, ['-e', code], { encoding: 'utf8' }).stdout.trim() || 'null');
   };
   assert.strictEqual(decision(run(shell('git push --force origin main').tool)), 'deny');
-  assert.strictEqual(decision(run(shell('git push origin main').tool, { host: 'claude', nativeAsk: true })), 'ask');
+  assert.strictEqual(decision(run(shell('rm -r build').tool, { host: 'claude', nativeAsk: true })), 'ask');
   assert.strictEqual(run({ kind: 'read', name: 'Read', paths: ['a.js'], contents: [] }), null);
   assert.strictEqual(run(shell('npm test').tool), null, 'lo no crítico sigue (falla abierta registrada)');
   cfgFile(d, { modo: 'estricto' });
@@ -244,7 +244,7 @@ test('falla inyectada en el hook: lo crítico se deniega y lo demás sigue', asy
   const d = project({});
   process.env.SDD_HARNESS_FALLA_INTERNA = 'pre';
   try {
-    assert.match((await E(d, 's', 'pre', shell('git push origin main'))).reason, /error interno del harness/);
+    assert.match((await E(d, 's', 'pre', shell('rm -r build'))).reason, /error interno del harness/);
     assert.strictEqual(await E(d, 's', 'pre', shell('ls')), null);
   } finally { delete process.env.SDD_HARNESS_FALLA_INTERNA; }
 });

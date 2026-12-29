@@ -1,6 +1,8 @@
 'use strict';
 // Política de permisos aplicada POR CÓDIGO (no por instrucciones al modelo).
-// Precedencia: deny > ask > allow. "critical" marca las decisiones que el usuario siempre debe confirmar.
+// Precedencia: deny > ask > allow. "critical" marca lo que el usuario debe confirmar, y "plan" lo que además queda
+// confirmado con el plan aprobado (dependencias, escribir en sus carpetas): sin plan se pregunta, con plan no. Lo que
+// borra y lo de alto impacto (infraestructura, publicar, configuración del agente) nunca lleva "plan": siempre pregunta.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -161,8 +163,7 @@ function indirectCommand(tokens, extra) {
   const exe = String(tokens[0] || '').toLowerCase();
   const sub = inner => {
     if (!inner.length) return null;
-    const r = classifyCommand(inner.join(' '), extra);
-    return r.decision === 'allow' ? { decision: 'allow' } : { ...r, gitRule: false };
+    return classifyCommand(inner.join(' '), extra);
   };
   if (exe === 'xargs') {
     let i = 1;
@@ -171,17 +172,18 @@ function indirectCommand(tokens, extra) {
   }
   if (exe === 'find') {
     if (tokens.some(t => /^-delete$/i.test(t))) return { decision: 'ask', critical: true, reason: 'borra archivos o datos (find -delete; decisión crítica)' };
-    let worst = null; let exec = false;
+    let worst = null; let exec = false; let git = false;
     for (let i = 1; i < tokens.length; i++) {
       if (!/^-(?:exec|execdir|ok|okdir)$/i.test(tokens[i])) continue;
       exec = true;
       let j = i + 1;
       while (j < tokens.length && !STOP_EXEC.has(tokens[j])) j++;
       const r = sub(tokens.slice(i + 1, j).filter(t => t !== '{}'));
+      if (r && r.git) git = true;
       if (r && r.decision !== 'allow' && (!worst || rank(r) > rank(worst))) worst = r;
       i = j;
     }
-    return worst || (exec ? { decision: 'allow' } : null);
+    return worst || (exec ? { decision: 'allow', git } : null);
   }
   // «… | sh»: el texto que llega por la tubería se ejecuta como comandos, sin que nadie lo haya visto
   if (/^(?:sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd)$/.test(exe) && (tokens.length === 1 || /^(?:-s|-|-i)$/.test(tokens[1] || ''))) {
@@ -189,14 +191,110 @@ function indirectCommand(tokens, extra) {
   }
   return null;
 }
-const rank = r => (r.decision === 'deny' ? 3 : r.decision === 'ask' && r.critical ? 2 : r.decision === 'ask' ? 1 : 0);
+const rank = r => (r.decision === 'deny' ? 4 : r.decision === 'ask' && r.critical ? (r.plan ? 2 : 3) : r.decision === 'ask' ? 1 : 0);
 
+// ---------- Git ----------
+const REDIRECT_NULL = /\d?>&\d|\d?>>?\s*(\/dev\/null|nul|\$null)\b/gi;
+/** ¿El segmento redirige su salida a un archivo? (no cuentan 2>&1, los descartes a null ni lo que va entre comillas) */
+const redirects = seg => />/.test(seg.replace(/"[^"]*"|'[^']*'/g, '').replace(REDIRECT_NULL, ''));
+
+/**
+ * ¿Este git borra o descarta trabajo? Se miran las banderas en cualquier posición y agrupadas («push -uf»).
+ * Devuelve qué se pierde (para explicárselo al usuario) o null.
+ */
+function gitDeletes(tokens) {
+  const [sub = '', ...args] = tokens.slice(1);
+  const has = (...names) => args.some(a => names.some(n => a === n || a.startsWith(`${n}=`)));
+  const short = letters => args.some(a => /^-[a-zA-Z]+$/.test(a) && [...letters].some(l => a.slice(1).includes(l)));
+  const plain = args.filter(a => !/^-/.test(a));
+  switch (sub.toLowerCase()) {
+    case 'push':
+      if (has('--force', '--force-with-lease', '--mirror') || short('f') || plain.some(a => /^\+/.test(a))) return 'reescribe el remoto';
+      return has('--delete', '--prune') || short('d') || plain.some(a => /^:./.test(a)) ? 'borra ramas o tags del remoto' : null;
+    case 'reset': return has('--hard', '--merge') ? 'descarta los cambios sin commitear' : null;
+    case 'clean': return has('--dry-run') || short('n') ? null : 'borra archivos sin seguimiento';
+    case 'restore': return (has('--staged') || short('S')) && !has('--worktree') && !short('W') ? null : 'descarta cambios sin commitear';
+    case 'rm': return has('--cached') || has('--dry-run') || short('n') ? null : 'borra archivos';
+    case 'checkout':
+      if (has('--force') || short('f')) return 'descarta cambios sin commitear';
+      if (short('B')) return 'mueve una rama que ya puede existir';
+      if (short('b') || has('--orphan', '--track') || short('t')) return null;
+      // «checkout -- x», «checkout .», «checkout HEAD a.ts» y «checkout a.ts» devuelven archivos a su versión anterior
+      return args.includes('--') || plain.length > 1 || plain.some(a => /^\.{1,2}(\/|$)/.test(a) || /\.[a-z]{1,5}$/i.test(a)) ? 'descarta cambios sin commitear' : null;
+    case 'switch':
+      if (has('--force', '--discard-changes') || short('f')) return 'descarta cambios sin commitear';
+      return short('C') || has('--force-create') ? 'mueve una rama que ya puede existir' : null;
+    case 'stash': return /^(drop|clear)$/i.test(plain[0] || '') ? 'borra cambios guardados en el stash' : null;
+    case 'branch':
+      if (has('--delete') || short('dD')) return 'borra ramas';
+      return has('--force') || short('f') ? 'mueve una rama que ya existe' : null;
+    case 'tag': return has('--delete') || short('d') ? 'borra tags' : has('--force') || short('f') ? 'reemplaza un tag que ya existe' : null;
+    case 'worktree': return /^remove$/i.test(plain[0] || '') ? 'borra una carpeta de trabajo' : null;
+    case 'submodule': return /^deinit$/i.test(plain[0] || '') ? 'borra la copia de un submódulo' : null;
+    case 'notes': return /^(remove|prune)$/i.test(plain[0] || '') ? 'borra notas' : null;
+    case 'update-ref': return has('--stdin') || short('d') ? 'borra referencias' : null;
+    case 'reflog': return /^(expire|delete)$/i.test(plain[0] || '') ? 'borra el historial de recuperación' : null;
+    case 'filter-branch': case 'filter-repo': return 'reescribe el historial';
+    case 'gc': case 'prune': return 'borra objetos que aún se podrían recuperar';
+    default: return null;
+  }
+}
+
+// Configuración de git que ejecuta comandos (un alias puede ser «!rm -rf …»): no se sabe qué hará, así que se confirma.
+const GIT_EXEC_CONFIG = /(?:\s-c\s*|\sconfig\s(?:.*\s)?)["']?(?:alias\.|core\.(?:hookspath|sshcommand)|credential\.)/i;
+
+/** Línea de atribución de IA en los mensajes de un commit: -m, --message y los heredocs con el texto (o null). */
+function commitAttribution(seg, tokens, extra) {
+  // El mensaje puede traer saltos de línea reales o "\n" literales (-m "feat: x\n\nCo-Authored-By: …")
+  // (cada -m es un párrafo: se revisan también por separado)
+  const msgs = [...(extra.textos || [])];
+  for (let i = 2; i < tokens.length; i++) {
+    const t = String(tokens[i]);
+    if (t === '--message' || /^-[a-z]*m$/i.test(t)) msgs.push(String(tokens[++i] || ''));
+    else if (/^--message=/.test(t)) msgs.push(t.slice(10));
+    else if (/^-m./.test(t)) msgs.push(t.slice(2));
+  }
+  return findAttribution([seg, ...msgs].join('\n').replace(/(?:\\r)?\\n/g, '\n'));
+}
+
+/** Decisión para un comando de git, o null si es de lectura (lo resuelve classifySegment). */
+function classifyGit(n, seg, extra) {
+  const sub = n.norm.slice(4);
+  const isRead = matchesAny(sub, R.GIT_READ) || /^(branch|remote|reflog|--version|version)?$/.test(sub);
+  const local = matchesAny(sub, R.GIT_LOCAL) || sub === 'stash' || /^branch [^\s-]\S*(?: [^\s-]\S*)?$/.test(sub);
+  const commit = matchesAny(sub, R.GIT_COMMIT);
+  const known = commit || local || matchesAny(sub, R.GIT_WRITE) || matchesAny(sub, R.GIT_DELETE_OPTIONAL);
+  if (!isRead && (commit || !known)) {
+    const attribution = commitAttribution(seg, n.tokens, extra);
+    if (attribution) return { decision: 'deny', reason: `quita la línea de atribución "${attribution}" del mensaje de commit (el usuario no quiere atribuciones de IA en sus commits)` };
+  }
+  if (GIT_EXEC_CONFIG.test(seg) && !(isRead && /^config /.test(sub))) {
+    return { decision: 'ask', critical: true, git: true, reason: 'git: usa un alias o una configuración que ejecuta comandos. Muestra al usuario el comando real y su efecto antes de confirmar' };
+  }
+  const lost = gitDeletes(n.tokens);
+  if (lost) return { decision: 'ask', critical: true, git: true, reason: `git: ${lost} y no se puede deshacer fácilmente. Explica al usuario qué se pierde antes de confirmar` };
+  if (isRead) return null;
+  if (extra.confirmAll && !local) return { decision: 'ask', critical: true, git: true, reason: commit ? 'git: crea un commit. Muestra al usuario el mensaje y los archivos que incluye antes de confirmar' : 'git: modifica el repositorio. Explica al usuario qué hará el comando' };
+  if (!known) return { decision: 'ask', critical: true, plan: true, git: true, reason: 'git: subcomando que el harness no reconoce. Explica al usuario qué hará el comando' };
+  if (matchesAny(sub, R.GIT_PATCH)) return { decision: 'ask', git: true, reason: 'git: aplica un parche a los archivos' };
+  if (redirects(seg)) return { decision: 'ask', git: true, reason: 'redirige la salida a un archivo (escritura)' };
+  return { decision: 'allow', git: true };
+}
+
+// Código que se pasa en línea a un intérprete que no es un shell (node -e, python3 -c)
+const INLINE_CODE = /^(?:node|bun|deno|python3?|py|ruby|perl|php)\s(?:.*\s)?(?:-e|-c|-r|-p|-pe|--eval|--print|eval)(?:\s|$)/;
+
+/** Decisión de un segmento. Lo que el usuario puso en permisos.preguntar se confirma siempre, aunque la regla lo permita. */
 function classifySegment(seg, extra) {
+  const r = segmentRule(seg, extra);
+  if (rank(r) < 3 && extra.ask.length && matchesAny(normalizeSegment(seg).norm || '', extra.ask)) return { decision: 'ask', critical: true, git: r.git, reason: 'requiere aprobación por configuración' };
+  return r;
+}
+
+function segmentRule(seg, extra) {
   const n = normalizeSegment(seg);
   if (n.inner) {
-    // Dentro de un envoltorio (cmd /c, bash -lc…) las reglas nativas por prefijo no ven el comando: confirma el harness.
-    const r = classifyCommand(n.inner, extra);
-    return r.gitRule ? { ...r, gitRule: false } : r;
+    return classifyCommand(n.inner, extra); // envoltorio (cmd /c, bash -lc…): se evalúa lo de adentro
   }
   const norm = n.norm;
   if (!norm) return { decision: 'allow' };
@@ -208,8 +306,7 @@ function classifySegment(seg, extra) {
     let inner = '';
     try { inner = Buffer.from(String(n.tokens[2] || ''), 'base64').toString('utf8'); } catch { /* inválido */ }
     if (!inner.trim()) return { decision: 'deny', reason: 'comando envuelto inválido' };
-    const r = classifyCommand(inner, extra);
-    return r.gitRule ? { ...r, gitRule: false } : r;
+    return classifyCommand(inner, extra);
   }
   if (/sdd-harness\.js$/i.test(String(n.tokens[1] || '')) && /^deshacer$/i.test(String(n.tokens[2] || '')) && n.tokens.some(t => /^--confirmar$/i.test(t))) {
     return { decision: 'ask', critical: true, reason: `vuelve los archivos del proyecto a un punto de restauración (decisión del usuario). Muéstrale antes la vista previa. ${ANUNCIA}` };
@@ -220,53 +317,26 @@ function classifySegment(seg, extra) {
   if (/sdd-harness\.js$/i.test(String(n.tokens[1] || '')) && /^perfil$/i.test(String(n.tokens[2] || '')) && n.tokens.some(t => /^--confirmar$/i.test(t))) {
     return { decision: 'ask', critical: true, reason: `aplica un perfil del harness al proyecto: reemplaza CLAUDE.md, archivos de .claude/ y la configuración del harness (.sdd/harness.json) por los del perfil (decisión del usuario). Muéstrale antes la vista previa, que es el mismo comando sin --confirmar. ${ANUNCIA}` };
   }
-  // Worktrees: «listar» y las vistas previas son lectura; crear, mezclar y quitar tocan ramas y carpetas, así que
-  // valen lo mismo que el git equivalente (que ya es crítico) aunque se pidan por el script propio.
+  // Worktrees: valen lo mismo que el git equivalente aunque se pidan por el script propio. «listar» y las vistas previas
+  // son lectura, crear y mezclar son git normal, y quitar borra una carpeta: ese siempre se confirma.
   if (/sdd-harness\.js$/i.test(String(n.tokens[1] || '')) && /^worktree$/i.test(String(n.tokens[2] || ''))) {
     const sub = String(n.tokens[3] || '').toLowerCase();
     const arg = String(n.tokens[4] || '').replace(/^--.*/, '');
     const confirma = n.tokens.some(t => /^--confirmar$/i.test(t));
+    if (sub === 'cerrar' && confirma) return { decision: 'ask', critical: true, reason: `quita la carpeta de trabajo${arg ? ` de «${arg}»` : ''} (decisión del usuario; la rama se conserva). ${ANUNCIA}` };
+    if (!extra.confirmAll && (sub === 'nuevo' || confirma)) return { decision: 'allow', git: true };
     if (sub === 'nuevo') return { decision: 'ask', critical: true, reason: `crea la rama${arg ? ` «${arg}»` : ''} y una carpeta de trabajo nueva, nacida de la rama base (decisión del usuario). ${ANUNCIA}` };
     if (sub === 'sincronizar' && confirma) return { decision: 'ask', critical: true, reason: `mezcla la rama base en la rama de este worktree (decisión del usuario). Muéstrale primero la vista previa, que es «sincronizar» sin --confirmar: qué commits entran, qué archivos cambian y dónde habría conflicto. ${ANUNCIA}` };
-    if (sub === 'cerrar' && confirma) return { decision: 'ask', critical: true, reason: `quita la carpeta de trabajo${arg ? ` de «${arg}»` : ''} (decisión del usuario; la rama se conserva). ${ANUNCIA}` };
     if (confirma) return { decision: 'ask', critical: true, reason: `operación de worktree que modifica el proyecto (decisión del usuario). ${ANUNCIA}` };
   }
   if (approvesGate(n.tokens)) return { decision: 'deny', reason: 'solo el usuario aprueba el plan, autoriza excepciones, acepta el trabajo o apaga y enciende el harness (en el chat o desde su terminal); el agente no puede hacerlo' };
-  const isGit = norm.startsWith('git ');
-  const gitSub = isGit ? norm.slice(4) : '';
-  if (isGit && matchesAny(gitSub, R.GIT_COMMIT)) {
-    // El mensaje puede traer saltos de línea reales o "\n" literales (-m "feat: x\n\nCo-Authored-By: …")
-    // (cada -m es un párrafo: se revisan también por separado)
-    const msgs = [];
-    for (let i = 2; i < n.tokens.length; i++) {
-      const t = String(n.tokens[i]);
-      if (t === '--message' || /^-[a-z]*m$/i.test(t)) msgs.push(String(n.tokens[++i] || ''));
-      else if (/^--message=/.test(t)) msgs.push(t.slice(10));
-      else if (/^-m./.test(t)) msgs.push(t.slice(2));
-    }
-    const attribution = findAttribution([seg, ...msgs].join('\n').replace(/(?:\\r)?\\n/g, '\n'));
-    if (attribution) return { decision: 'deny', reason: `quita la línea de atribución "${attribution}" del mensaje de commit (el usuario no quiere atribuciones de IA en sus commits)` };
-    const raw = ['git', ...n.tokens.slice(1)].join(' ');
-    const destructive = R.GIT_DESTRUCTIVE.some(re => re.test(raw));
-    return { decision: 'ask', critical: true, git: true, gitRule: !destructive, reason: destructive
-      ? 'git: reescribe el último commit (--amend; si ya se publicó, obliga a reescribir el remoto). Muestra al usuario el mensaje y qué cambia antes de confirmar (decisión crítica)'
-      : 'git: crea un commit (decisión crítica). Muestra al usuario el mensaje de commit y los archivos que incluye antes de confirmar' };
-  }
-  if (isGit && /alias\./i.test(seg) && /commit/i.test(seg)) {
-    return { decision: 'ask', critical: true, git: true, reason: 'git: crea un commit mediante un alias (decisión crítica). Muestra al usuario el comando real, el mensaje y el efecto antes de confirmar' };
-  }
+  const isGit = norm === 'git' || norm.startsWith('git ');
+  if (isGit) { const g = classifyGit(n, seg, extra); if (g) return g; }
+  if (matchesAny(norm, R.RELEASE_TOOLS)) return { decision: 'ask', critical: true, reason: 'publica una versión (paquete, tag o release). Muestra al usuario qué versión y dónde se publica antes de confirmar' };
   if (matchesAny(norm, R.COMMIT_TOOLS)) {
-    return { decision: 'ask', critical: true, git: true, gitRule: true, reason: 'crea commits (y quizá tags o una versión) con una herramienta de versionado (decisión crítica). Muestra al usuario qué commit, versión y tags creará antes de confirmar' };
-  }
-  // Git local y recuperable (add, fetch, stash push, worktree add, crear una rama): sin confirmación
-  if (isGit && (matchesAny(gitSub, R.GIT_LOCAL) || gitSub === 'stash' || /^branch [^\s-]\S*(?: [^\s-]\S*)?$/.test(gitSub))) return { decision: 'allow' };
-  if (isGit && matchesAny(gitSub, R.GIT_WRITE)) {
-    const raw = ['git', ...n.tokens.slice(1)].join(' ');
-    const destructive = R.GIT_DESTRUCTIVE.some(re => re.test(raw));
-    // gitRule: la herramienta tiene su propia aprobación nativa para este prefijo (reglas de Codex, permisos de OpenCode)
-    return { decision: 'ask', critical: true, git: true, gitRule: !destructive && matchesAny(gitSub, R.GIT_WRITE), reason: destructive
-      ? 'git: esta acción descarta cambios o reescribe el remoto y no se puede deshacer fácilmente. Explica al usuario qué se pierde antes de confirmar (decisión crítica)'
-      : 'git: modifica el repositorio (decisión crítica). Explica al usuario qué hará el comando' };
+    const attribution = commitAttribution(seg, n.tokens, extra);
+    if (attribution) return { decision: 'deny', reason: `quita la línea de atribución "${attribution}" del mensaje de commit (el usuario no quiere atribuciones de IA en sus commits)` };
+    return extra.confirmAll ? { decision: 'ask', critical: true, git: true, reason: 'crea commits (y quizá tags o una versión) con una herramienta de versionado. Muestra al usuario qué creará antes de confirmar' } : { decision: 'allow', git: true };
   }
   if (R.MCP_READ.test(norm)) return { decision: 'allow' };
   if (R.MCP_MANAGE.test(norm)) return { decision: 'ask', critical: true, reason: 'configura un servidor MCP (agregar, quitar o autenticar): decisión del usuario' };
@@ -274,14 +344,10 @@ function classifySegment(seg, extra) {
   if (/^(sudo|runas|doas|su)\b/.test(norm)) return { decision: 'ask', critical: true, reason: 'requiere privilegios elevados' };
   if (matchesAny(norm, R.INFRA_ASK)) return { decision: 'ask', critical: true, reason: 'comando contra infraestructura, bases de datos o entornos reales (decisión crítica)' };
   if (R.DB_DESTRUCTIVE.some(re => re.test(norm))) return { decision: 'ask', critical: true, reason: 'borra, reinicia o revierte datos de una base de datos (decisión crítica). Explica al usuario qué base y qué datos se pierden antes de confirmar' };
-  if (matchesAny(norm, R.DELETE_ASK)) return { decision: 'ask', critical: true, reason: 'borra archivos o datos (decisión crítica)' };
-  if (matchesAny(norm, R.DEPS_ASK)) return { decision: 'ask', critical: true, reason: 'agrega o modifica dependencias (decisión crítica)' };
-  if (matchesAny(norm, extra.ask)) return { decision: 'ask', critical: true, reason: 'requiere aprobación por configuración' };
-  // Redirecciones que escriben archivos (no cuentan 2>&1 ni descartes a null)
-  const redirect = seg.replace(/"[^"]*"|'[^']*'/g, '').replace(/\d?>&\d|\d?>>?\s*(\/dev\/null|nul|\$null)\b/gi, '');
-  if (/>/.test(redirect)) return { decision: 'ask', reason: 'redirige la salida a un archivo (escritura)' };
-  if (isGit && (matchesAny(gitSub, R.GIT_READ) || gitSub === 'branch' || gitSub === 'remote' || gitSub === '--version' || gitSub === 'version')) return { decision: 'allow' };
-  if (isGit) return { decision: 'ask', critical: true, git: true, reason: 'git: subcomando que no es de lectura (decisión crítica). Explica al usuario qué hará el comando' };
+  if (matchesAny(norm, R.DELETE_ASK) || (INLINE_CODE.test(norm) && R.DELETE_CODE.test(seg))) return { decision: 'ask', critical: true, reason: 'borra archivos o datos (decisión crítica)' };
+  if (matchesAny(norm, R.DEPS_ASK)) return { decision: 'ask', critical: true, plan: true, reason: 'agrega o modifica dependencias (decisión crítica)' };
+  if (redirects(seg)) return { decision: 'ask', reason: 'redirige la salida a un archivo (escritura)' };
+  if (isGit) return { decision: 'allow' }; // lo que escribe ya lo decidió classifyGit
   if (matchesAny(norm, R.FORGE_READ) || matchesAny(norm, R.SAFE_COMMANDS) || matchesAny(norm, extra.allow) || readOnlyVariant(norm, n.tokens) || ownScript(n.tokens)) return { decision: 'allow' };
   return { decision: extra.fallback, reason: 'comando no reconocido como seguro' };
 }
@@ -300,8 +366,7 @@ function segmentMayWrite(seg, extra) {
   if (n.inner) return mayWrite(n.inner, extra);
   const toks = n.tokens.map(t => String(t).toLowerCase());
   if (!toks.length) return false;
-  const redirect = seg.replace(/"[^"]*"|'[^']*'/g, '').replace(/\d?>&\d|\d?>>?\s*(\/dev\/null|nul|\$null)\b/gi, '');
-  if (/>/.test(redirect)) return true;
+  if (redirects(seg)) return true;
   // xargs / find -exec ejecutan otro comando: se evalúa ese
   const xi = toks.findIndex(t => t === 'xargs' || t === '-exec' || t === '-execdir' || t === '-ok');
   if (xi >= 0 && toks.slice(xi + 1).some(t => WRITE_TOOLS.has(t) || INTERPRETERS.has(t) || /^(sed|perl|rm|del)$/.test(t))) return true;
@@ -457,8 +522,10 @@ function redirectTargets(seg) {
     let t = '';
     if (seg[j] === '"' || seg[j] === "'") { const e = seg.indexOf(seg[j], j + 1); t = seg.slice(j + 1, e < 0 ? undefined : e); i = e < 0 ? seg.length : e; } else {
       const m = /^[^\s;&|<>]+/.exec(seg.slice(j)); t = m ? m[0] : ''; i = j + t.length - 1;
+      // El «)» que cierra una sustitución o un subshell no es parte del archivo: $(cmd 2>/dev/null)
+      while (t.endsWith(')') && t.split(')').length > t.split('(').length) t = t.slice(0, -1);
     }
-    if (t && !/^(\/dev\/null|nul|\$null)$/i.test(t)) out.push(t);
+    if (t && !/^(\/dev\/(null|stdout|stderr|tty|fd\/\d+)|nul|\$null)$/i.test(t)) out.push(t);
   }
   return out;
 }
@@ -506,9 +573,42 @@ function writeTargets(cmd) {
   return [...new Set(out.filter(Boolean))];
 }
 
+const HEREDOC = '<<-?[ \\t]*([\'"]?)([A-Za-z_][\\w-]*)\\1';
+// $(cat <<'EOF' … EOF): un texto. Con el delimitador sin comillas el shell expande lo de adentro, así que solo cuenta
+// como texto si no trae sustituciones.
+const TEXT_SUBST = new RegExp(`\\$\\(\\s*cat\\s+${HEREDOC}[ \\t]*\\n([\\s\\S]*?)\\n[ \\t]*\\2[ \\t]*\\n?\\s*\\)`, 'g');
+// git commit -F - <<EOF … EOF (el mensaje por la entrada) y python3 - <<EOF … EOF (código en otro lenguaje)
+const FED_HEREDOC = new RegExp(`(^|\\n)([^\\n]*?)${HEREDOC}([^\\n]*)\\n([\\s\\S]*?)\\n[ \\t]*\\4[ \\t]*(?=\\n|$)`, 'g');
+const OTHER_LANGUAGE = /^(?:node|bun|deno|python3?|py|ruby|perl|php)$/i;
+
+/**
+ * Separa del comando lo que no son comandos de shell aunque venga en un heredoc: el mensaje de un commit y el código
+ * que recibe un intérprete de otro lenguaje. Leído como shell, una línea del mensaje («rm del módulo viejo») o de
+ * Python («del x») parecía un borrado. `textos` se revisa en busca de atribuciones y `codigo`, de borrados y secretos.
+ */
+function splitHeredocs(cmd) {
+  const textos = []; const codigo = [];
+  const literal = (quote, body) => !!quote || !/\$\(|`/.test(body);
+  let out = String(cmd || '').replace(TEXT_SUBST, (all, q, tag, body) => {
+    if (!literal(q, body)) return all;
+    textos.push(body);
+    return 'TEXTO';
+  });
+  out = out.replace(FED_HEREDOC, (all, start, head, q, tag, tail, body) => {
+    if (!literal(q, body) || /\|/.test(tail)) return all;
+    const { tokens = [] } = normalizeSegment(splitSegments(head).pop() || '');
+    const exe = String(tokens[0] || '').replace(/^.*[\\/]/, '');
+    if (/^git$/i.test(exe) && /^commit$/i.test(tokens[1] || '')) textos.push(body);
+    else if (OTHER_LANGUAGE.test(exe)) codigo.push(body);
+    else return all;
+    return `${start}${head}${tail}`;
+  });
+  return { cmd: out, textos, codigo };
+}
+
 /** ¿Puede el comando modificar archivos? (para el GATE: antes de aprobar, explorar sí, escribir no) */
 function mayWrite(cmd, extra = {}) {
-  const raw = stripHeredocs(String(cmd || ''));
+  const raw = splitHeredocs(stripHeredocs(String(cmd || ''))).cmd;
   // Sustituciones simples $(…): se evalúa lo de adentro ($(grep …) lee; $(sed -i …) escribe). Las anidadas o con
   // comillas invertidas no se analizan: se tratan como escritura.
   const SUB = /\$\(([^()]*)\)/g;
@@ -518,40 +618,55 @@ function mayWrite(cmd, extra = {}) {
   return splitSegments(outer).some(seg => segmentMayWrite(seg, extra));
 }
 
+/** Lo que hay dentro de cada $(…) y `…` del comando, con los paréntesis balanceados (lo anidado queda adentro). */
+function substitutions(raw) {
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '`') {
+      const end = raw.indexOf('`', i + 1);
+      out.push(raw.slice(i + 1, end < 0 ? undefined : end));
+      if (end < 0) break;
+      i = end;
+    } else if (raw.startsWith('$(', i)) {
+      let depth = 1; let j = i + 2;
+      for (; j < raw.length && depth; j++) depth += raw[j] === '(' ? 1 : raw[j] === ')' ? -1 : 0;
+      out.push(raw.slice(i + 2, depth ? undefined : j - 1));
+      i = j - 1;
+    }
+  }
+  return out;
+}
+
 /** Clasifica un comando completo (posiblemente compuesto). El peor segmento decide. */
 function classifyCommand(cmd, extra) {
-  const raw = String(cmd || '');
-  for (const re of R.DANGEROUS) if (re.test(raw)) return { decision: 'deny', reason: 'comando destructivo bloqueado' };
+  const full = String(cmd || '');
+  for (const re of R.DANGEROUS) if (re.test(full)) return { decision: 'deny', reason: 'comando destructivo bloqueado' };
+  const { cmd: raw, textos, codigo } = splitHeredocs(full);
+  if (textos.length) extra = { ...extra, textos: [...(extra.textos || []), ...textos] };
   if (!extra.allowSecrets) {
-    const ref = secretReference(raw);
+    const ref = [raw, ...codigo].map(secretReference).find(Boolean);
     if (ref) return { decision: 'deny', reason: `el comando usa un archivo con secretos (${ref}): los secretos no se leen ni se escriben` };
   }
-  if (/\.sdd-orquestador[\\/]+estado\b/i.test(raw)) return { decision: 'deny', reason: 'el estado del harness solo lo modifica el propio harness' };
+  if (/\.sdd-orquestador[\\/]+estado\b/i.test(full)) return { decision: 'deny', reason: 'el estado del harness solo lo modifica el propio harness' };
+  // Sustitución de comandos: se evalúa el interior y, si no trae nada peor, como mínimo no se da por seguro
   const hasSubst = /\$\(|`/.test(raw);
+  const inner = hasSubst ? substitutions(raw).map(c => ({ c, r: classifyCommand(c, extra) })) : [];
+  const parts = [...inner.map(x => x.r).filter(r => r.decision === 'deny' || r.critical || r.git), ...splitSegments(raw).map(seg => classifySegment(seg, extra))];
+  if (codigo.some(c => R.DELETE_CODE.test(c))) parts.push({ decision: 'ask', critical: true, reason: 'el código que ejecuta borra archivos (decisión crítica)' });
   let result = { decision: 'allow' };
-  if (hasSubst) {
-    // Sustitución de comandos: se evalúa el interior; como mínimo se pregunta.
-    const inner = [...raw.matchAll(/\$\(([^)]*)\)|`([^`]*)`/g)].map(m => m[1] || m[2] || '');
-    const results = inner.map(i => classifyCommand(i, extra));
-    const worst = results.find(r => r.decision === 'deny');
-    if (worst) return worst;
-    // Una decisión crítica escondida en la sustitución (p. ej. $(git commit …)) sigue siendo crítica y no se
-    // delega en la aprobación nativa de la herramienta (sus reglas por prefijo no la ven).
-    const crit = results.find(r => r.decision === 'ask' && r.critical);
-    if (crit) result = { ...crit, gitRule: false };
-  }
-  for (const seg of splitSegments(raw)) {
-    const r = classifySegment(seg, extra);
-    if (r.decision === 'deny') return r;
-    if (r.decision === 'ask' && (result.decision !== 'ask' || (r.critical && !result.critical))) result = r;
-  }
-  if (hasSubst && result.decision === 'allow') return { decision: 'ask', reason: 'contiene sustitución de comandos' };
-  return result;
+  for (const r of parts) if (rank(r) > rank(result)) result = r;
+  if (result.decision === 'deny') return result;
+  // git: aunque decida otra parte del comando, quien llama sabe que toca el repositorio (punto de restauración)
+  const git = parts.some(r => r.git);
+  if (hasSubst && result.decision === 'allow' && !(git && inner.every(x => x.r.git || !mayWrite(x.c)))) result = { decision: 'ask', reason: 'contiene sustitución de comandos' };
+  return git && !result.git ? { ...result, git } : result;
 }
 
 // Carpeta temporal del sistema en sus distintas formas (en Windows puede venir con nombre corto 8.3; en macOS, /private).
 const TMP_DIRS = (() => {
-  const base = [os.tmpdir(), process.env.TEMP, process.env.TMP, process.env.TMPDIR].filter(Boolean);
+  // En macOS y Linux también /tmp: ahí pone Claude Code la carpeta de borradores de cada sesión, y en macOS no es la
+  // que devuelve os.tmpdir() (/var/folders/…).
+  const base = [os.tmpdir(), process.env.TEMP, process.env.TMP, process.env.TMPDIR, process.platform !== 'win32' && '/tmp'].filter(Boolean);
   const out = [];
   for (const d of base) {
     out.push(path.resolve(d));
@@ -560,6 +675,19 @@ const TMP_DIRS = (() => {
   }
   return [...new Set(out)];
 })();
+
+/**
+ * ¿Escribir aquí, fuera del proyecto, queda cubierto por el plan aprobado? Solo en carpetas corrientes del usuario
+ * (documentos, otro repositorio, logs y cachés). No en el sistema ni en lo oculto o de configuración (.zshrc, .ssh,
+ * .git, LaunchAgents…): ahí un archivo puede cambiar cómo arranca o se protege el equipo.
+ */
+const OPEN_DIRS = /^(?:library\/(?:caches|logs)|\.cache)\//i;
+function planCovers(abs) {
+  if (!isInside(HOME, abs)) return false;
+  const rel = relPosix(HOME, abs);
+  const rest = `${rel}/`.replace(OPEN_DIRS, '');
+  return !/(^|\/)\./.test(rest) && !/^(?:library|appdata)\//i.test(rest);
+}
 
 // Configuración que protege al propio agente: cambiarla es decisión del usuario.
 const AGENT_CONFIG_FILES = ['.claude/settings.json', '.claude/settings.local.json', '.codex/hooks.json', '.codex/config.toml',
@@ -590,6 +718,7 @@ class Policy {
       deny: config.denegar || [],
       fallback: config.porDefecto === 'deny' ? 'deny' : 'ask',
       allowSecrets: !!config.permitirSecretos,
+      confirmAll: config.confirmaciones === 'siempre',
     };
     const inHome = rel => path.join(HOME, rel);
     this.protectedFiles = [...AGENT_CONFIG_FILES.map(inHome), ...AGENT_CONFIG_FILES.map(f => path.join(this.root, f)), path.join(this.root, '.sdd', 'harness.json')];
@@ -616,7 +745,8 @@ class Policy {
 
   /**
    * Decide si un comando de shell puede ejecutarse.
-   * @returns {{decision:'allow'|'ask'|'deny', reason?:string, critical?:boolean}}
+   * @returns {{decision:'allow'|'ask'|'deny', reason?:string, critical?:boolean, plan?:boolean, git?:boolean}}
+   *   critical: lo confirma el usuario · plan: basta con el plan aprobado · git: escribe en el repositorio
    */
   checkCommand(command) {
     // El cuerpo de un heredoc que va a un archivo (cat/tee) es contenido, no comandos
@@ -624,9 +754,11 @@ class Policy {
     const r = classifyCommand(cmd, this.extra);
     if (r.decision === 'deny') return r;
     // Lo que el comando escribe de forma reconocible pasa por las mismas protecciones que una edición
-    const vars = assignments(cmd);
-    const loops = loopVars(cmd);
-    for (const target of writeTargets(cmd)) {
+    const bare = splitHeredocs(cmd).cmd;
+    const vars = assignments(bare);
+    const loops = loopVars(bare);
+    let worst = r;
+    for (const target of writeTargets(bare)) {
       for (const t of expandLoops(target, loops)) {
         const resolved = resolveTarget(t, vars);
         // Sin poder resolver el destino, es crear o modificar archivos: lo cubre el plan aprobado (el GATE lo frena
@@ -634,12 +766,12 @@ class Policy {
         if (!resolved) continue;
         const p = this.checkPath(resolved, 'write');
         if (p.decision === 'deny') return { decision: 'deny', reason: `${p.reason} (tampoco por comandos)` };
-        if (p.decision === 'ask' && p.critical && !(r.decision === 'ask' && r.critical)) {
-          return { decision: 'ask', critical: true, reason: `${p.reason} — el comando escribe ${p.inside ? p.rel : p.abs}` };
+        if (p.critical && rank(p) > rank(worst)) {
+          worst = { decision: 'ask', critical: true, plan: p.plan, git: r.git, reason: `${p.reason} — el comando escribe ${p.inside ? p.rel : p.abs}` };
         }
       }
     }
-    return r;
+    return worst;
   }
 
   /**
@@ -680,16 +812,16 @@ class Policy {
     if (this.protectedFiles.some(f => isInside(f, abs)) || this.protectedDirs.some(d => isInside(d, abs))) {
       return { decision: 'ask', critical: true, abs, rel, inside, reason: 'modifica la configuración del harness o de los hooks del agente (el agente no cambia sus propias protecciones sin permiso del usuario)' };
     }
-    if (inside && /(^|\/)\.git(\/|$)/.test(rel)) return { decision: 'deny', abs, rel, inside, reason: 'no se edita .git a mano: usa comandos git (piden confirmación)' };
+    if (inside && /(^|\/)\.git(\/|$)/.test(rel)) return { decision: 'deny', abs, rel, inside, reason: 'no se edita .git a mano: usa comandos git' };
     // La configuración del harness de CUALQUIER proyecto del espacio (no solo la de la raíz)
     if (inside && /(^|\/)\.sdd\/harness\.json$/.test(rel)) return { decision: 'ask', critical: true, abs, rel, inside, reason: 'modifica la configuración del harness de un proyecto (el agente no cambia sus propias protecciones sin permiso del usuario)' };
     if (!inside) {
       // Archivos temporales del sistema (borradores, salidas de pruebas): libres. El resto, decisión del usuario.
       if (TMP_DIRS.some(d => isInside(d, abs))) return { decision: 'allow', abs, rel, inside, temporal: true };
-      return { decision: 'ask', critical: true, abs, rel, inside, reason: 'escribe fuera del proyecto (decisión del usuario). Muéstrale la ruta exacta' };
+      return { decision: 'ask', critical: true, plan: planCovers(abs), abs, rel, inside, reason: 'escribe fuera del proyecto (decisión del usuario). Muéstrale la ruta exacta' };
     }
     return { decision: 'allow', abs, rel, inside };
   }
 }
 
-module.exports = { Policy, splitSegments, normalizeSegment, classifyCommand, matchPattern, tokenize, secretReference, mayWrite, writeTargets, expandPath, resolveTarget, assignments, loopVars, stripHeredocs };
+module.exports = { Policy, splitSegments, normalizeSegment, classifyCommand, matchPattern, tokenize, secretReference, mayWrite, writeTargets, expandPath, resolveTarget, assignments, loopVars, expandLoops, stripHeredocs, gitDeletes };

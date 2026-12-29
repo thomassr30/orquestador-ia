@@ -35,7 +35,7 @@ test('Codex: allow para los scripts propios (ruta con / y con \\) y prompt para 
     const words = s.split(' ');
     assert.ok(P.codex.prompt.some(p => JSON.stringify(p.slice(2)) === JSON.stringify(words)), s);
   }
-  assert.doesNotMatch(HC.codexRules(), /decision = "allow"/, 'sin ruta no se preaprueba nada');
+  assert.doesNotMatch(HC.codexRules(), /sdd-harness\.js/, 'sin ruta no se preaprueba ningún script');
 });
 
 test('OpenCode: la última regla que coincide gana → lo del usuario queda en ask', () => {

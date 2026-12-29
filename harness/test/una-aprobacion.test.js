@@ -5,11 +5,13 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { project, tmp } = require('./helpers');
 process.env.SDD_HOME = tmp('sdd-home-');
 const core = require('../src/core');
 const AD = require('../src/adapters');
 const HC = require('../src/hooks-config');
+const HOME_DIR = require('../src/paths').HOME;
 
 /** Evento nativo → adaptador → núcleo → salida nativa (lo mismo que hace bin/sdd-hook.js). */
 async function nativo(host, native, input) {
@@ -45,6 +47,57 @@ test('A02 Claude Code: 30 cambios y 15 altas tras una aprobación → 45 «allow
   const decisiones = salidas.map(s => s && s.hookSpecificOutput && s.hookSpecificOutput.permissionDecision);
   assert.deepStrictEqual([...new Set(decisiones)], ['allow'], 'todas permitidas');
   assert.strictEqual(decisiones.length, 45);
+});
+
+/** Decisión de Claude Code para un comando de Bash en esa sesión (undefined: el harness no opina). */
+const bash = async (sid, d, command) => { const o = await nativo('claude', 'PreToolUse', { session_id: sid, cwd: d, tool_name: 'Bash', tool_input: { command } }); return o && o.hookSpecificOutput.permissionDecision; };
+const claudeBase = sid => dir => ({ session_id: sid, cwd: dir });
+
+test('Claude Code: con el plan aprobado los comandos corren sin preguntar; lo que borra y lo de alto impacto, no', async () => {
+  const sid = 'c3';
+  const d = await conPlanAprobado('claude', 'UserPromptSubmit', 'Stop', claudeBase(sid));
+  for (const c of ['npm install lodash', 'node scripts/generar.js', 'mkdir -p src/nuevo && cp src/mod/a1.ts src/nuevo/', 'echo x > src/a.txt', 'herramienta-desconocida --hacer', 'npm run e2e', 'npx prettier --check src', 'pytest', 'git checkout -b f/x && git add . && git commit -m x && git push -u origin f/x',
+    'git apply cambio.patch', `echo x > "${path.join(HOME_DIR, 'Library/Logs/app/web.log')}"`]) assert.strictEqual(await bash(sid, d, c), 'allow', c);
+  for (const c of ['rm -r src/mod', 'npm install lodash && rm -r src/mod', 'find . -name "*.ts" -delete', 'node -e "fs.rmSync(1)"', 'git reset --hard', 'git push --force', 'kubectl apply -f x', 'npm publish', 'npx prisma migrate reset', 'echo {} > .sdd/harness.json', `echo x > "${path.join(HOME_DIR, '.zshrc')}"`]) assert.strictEqual(await bash(sid, d, c), 'ask', c);
+  assert.strictEqual(await bash(sid, d, 'cat .env'), 'deny', 'los secretos siguen bloqueados');
+  const fuera = await nativo('claude', 'PreToolUse', { session_id: sid, cwd: d, tool_name: 'Write', tool_input: { file_path: path.join(HOME_DIR, 'Documents', 'otro', 'a.ts'), content: 'x' } });
+  assert.strictEqual(fuera.hookSpecificOutput.permissionDecision, 'allow');
+  const clave = await nativo('claude', 'PreToolUse', { session_id: sid, cwd: d, tool_name: 'Write', tool_input: { file_path: path.join(HOME_DIR, 'Documents', 'otro', 'a.ts'), content: `k = "${['gh', 'p_', 'a'.repeat(36)].join('')}"` } });
+  assert.strictEqual(clave.hookSpecificOutput.permissionDecision, 'deny', 'tampoco se escriben claves fuera del proyecto');
+});
+
+test('sin plan aprobado nada de eso queda cubierto: el GATE frena lo que escribe y las dependencias se confirman', async () => {
+  const sid = 'c4';
+  const d = project({ 'a.js': '' });
+  await nativo('claude', 'UserPromptSubmit', { ...claudeBase(sid)(d), prompt: 'agrega el filtro por compañía en el listado' });
+  assert.strictEqual(await bash(sid, d, 'node scripts/generar.js'), 'deny', 'GATE');
+  assert.strictEqual(await bash(sid, d, 'npm install lodash'), 'ask');
+  assert.notStrictEqual(await bash(sid, d, 'npm run e2e'), 'allow', 'sin plan, decide Claude con las reglas del usuario');
+  assert.strictEqual(await bash(sid, d, 'git push'), 'allow', 'git normal no depende del plan');
+  // Un pedido nuevo vuelve a exigir plan: la aprobación anterior no lo cubre
+  await nativo('claude', 'Stop', { ...claudeBase(sid)(d), last_assistant_message: '¿Apruebo la implementación? (sí / no / ajustes)' });
+  await nativo('claude', 'UserPromptSubmit', { ...claudeBase(sid)(d), prompt: 'sí' });
+  assert.strictEqual(await bash(sid, d, 'npm install lodash'), 'allow');
+  await nativo('claude', 'UserPromptSubmit', { ...claudeBase(sid)(d), prompt: 'ahora agrega la exportación a PDF del informe' });
+  assert.strictEqual(await bash(sid, d, 'npm install lodash'), 'ask');
+});
+
+test('permisos.confirmaciones «siempre» y modo estricto: cada acción crítica se confirma aunque haya plan', async () => {
+  for (const [i, c] of [{ permisos: { confirmaciones: 'siempre' } }, { modo: 'estricto' }].entries()) {
+    const sid = `c5${i}`;
+    const d = await conPlanAprobado('claude', 'UserPromptSubmit', 'Stop', claudeBase(sid));
+    fs.mkdirSync(path.join(d, '.sdd'), { recursive: true });
+    fs.writeFileSync(path.join(d, '.sdd', 'harness.json'), JSON.stringify(c));
+    for (const x of ['npm install lodash', 'git push', 'git commit -m x']) assert.strictEqual(await bash(sid, d, x), 'ask', `${JSON.stringify(c)}: ${x}`);
+  }
+});
+
+test('el git que cambia archivos deja antes un punto de restauración, aunque ya no se confirme', async () => {
+  const sid = 'c6';
+  const d = await conPlanAprobado('claude', 'UserPromptSubmit', 'Stop', claudeBase(sid));
+  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'base']]) spawnSync('git', a, { cwd: d });
+  assert.strictEqual(await bash(sid, d, 'git merge otra'), 'allow');
+  assert.ok(require('../src/state').readState(d, sid).punto.id, 'hay un punto guardado');
 });
 
 test('A02 Codex: PreToolUse no opina en ediciones y PermissionRequest las aprueba sin diálogo', async () => {

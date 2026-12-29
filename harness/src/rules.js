@@ -5,31 +5,48 @@
 // Git: lectura libre.
 const GIT_READ = ['status', 'diff', 'log', 'show', 'blame', 'ls-files', 'ls-tree', 'grep', 'rev-parse', 'describe', 'shortlog',
   'cat-file', 'merge-base', 'for-each-ref', 'name-rev', 'remote -v', 'remote show', 'branch --list', 'branch -a', 'branch -r',
-  'branch -v', 'branch -vv', 'branch --show-current', 'stash list', 'stash show', 'worktree list', 'config --get', 'config --list', 'reflog show',
+  'branch -v', 'branch -vv', 'branch --show-current', 'branch --contains', 'branch --merged', 'branch --no-merged', 'tag -l', 'tag --list',
+  'stash list', 'stash show', 'worktree list', 'config --get', 'config --list', 'reflog show', 'symbolic-ref --short',
   'config --get-all', 'config --get-regexp', 'config -l', 'ls-remote', 'rev-list', 'show-ref', 'check-ignore', 'check-attr', 'diff-tree',
   'diff-index', 'diff-files', 'range-diff', 'cherry', 'count-objects', 'help'];
 
-// Git local y recuperable: sin confirmación (no descarta trabajo, no toca el remoto ni crea commits; se deshace con git).
+// Git local y recuperable: sin confirmación en ningún modo (no descarta trabajo, no toca el remoto ni crea commits).
 // add (se quita con «restore --staged»), fetch (solo actualiza las referencias remotas), stash push/save (se recupera
-// con «stash pop») y worktree add (carpeta nueva con su rama). Lo demás de GIT_WRITE sigue con confirmación.
+// con «stash pop») y worktree add (carpeta nueva con su rama).
 const GIT_LOCAL = ['add', 'fetch', 'stash push', 'stash save', 'worktree add'];
 
-// Git: crear commits, solo con confirmación del usuario (decisión crítica; el agente muestra antes el mensaje y el efecto).
+// Git: crear commits. Sin confirmación, pero nunca con una línea de atribución de IA en el mensaje.
 const GIT_COMMIT = ['commit', 'commit-tree'];
 
-// Herramientas que crean commits por su cuenta (versionado y releases): también con confirmación del usuario.
-const COMMIT_TOOLS = ['npm version', 'yarn version', 'pnpm version', 'bun pm version', 'lerna version', 'lerna publish', 'npx lerna version', 'npx lerna publish',
-  'npx standard-version', 'standard-version', 'npx release-it', 'release-it', 'npx semantic-release', 'semantic-release', 'npx commitizen', 'npx cz', 'cz commit', 'npx git-cz', 'git-cz',
-  'npx changeset publish', 'mvn release:prepare', 'cargo release'];
+// Git de escritura normal: sin confirmación (con permisos.confirmaciones «siempre» o modo estricto, se confirma).
+// Lo que borra o descarta trabajo no está aquí: ver GIT_DELETE y gitDeletes en policy.js.
+const GIT_WRITE = ['push', 'pull', 'merge', 'rebase', 'reset', 'checkout', 'switch', 'mv', 'cherry-pick', 'revert', 'am', 'apply',
+  'update-index', 'init', 'submodule add', 'submodule update', 'worktree prune', 'bisect', 'lfs', 'archive', 'format-patch',
+  'remote add', 'remote remove', 'remote rm', 'remote rename', 'remote set-url', 'remote prune', 'notes add', 'replace',
+  'stash pop', 'stash apply', 'stash create', 'stash store', 'tag', 'branch -m', 'branch -M', 'branch -c', 'branch -C',
+  'branch --move', 'branch --copy', 'branch -u', 'branch --set-upstream-to', 'branch --unset-upstream'];
 
-// Git: el resto de la escritura, solo con confirmación del usuario (decisión crítica).
-const GIT_WRITE = ['push', 'pull', 'merge', 'rebase', 'reset', 'checkout', 'switch', 'restore', 'rm', 'mv',
-  'cherry-pick', 'revert', 'clean', 'am', 'apply', 'commit-tree', 'update-ref', 'update-index', 'filter-branch', 'filter-repo',
-  'gc', 'prune', 'init', 'submodule add', 'submodule update', 'submodule deinit', 'worktree remove', 'worktree prune',
-  'remote add', 'remote remove', 'remote rm', 'remote rename', 'remote set-url', 'remote prune', 'notes add', 'notes remove', 'replace',
-  'reflog expire', 'reflog delete', 'stash pop', 'stash apply', 'stash drop', 'stash clear', 'stash create', 'stash store',
-  'tag -a', 'tag -s', 'tag -d', 'tag -f', 'tag --delete', 'tag --force', 'branch -d', 'branch -D', 'branch -m', 'branch -M', 'branch -c', 'branch -C',
-  'branch --delete', 'branch --move', 'branch --copy', 'branch -f', 'branch --force', 'branch -u', 'branch --set-upstream-to', 'branch --unset-upstream'];
+// Git que escribe en archivos un contenido que viene de afuera del repositorio (un parche): antes de aprobar el plan lo
+// frena el GATE, igual que una edición.
+const GIT_PATCH = ['apply', 'am'];
+
+// Git que borra o descarta trabajo, por prefijo: siempre se confirma. Lo usan los permisos nativos de cada cliente, que
+// solo comparan prefijos; el harness mira además las banderas en cualquier posición (gitDeletes en policy.js).
+const GIT_DELETE = ['push --force', 'push -f', 'push --force-with-lease', 'push --mirror', 'push --delete', 'push -d', 'push --prune',
+  'reset --hard', 'checkout --', 'checkout .', 'checkout -f', 'checkout --force', 'switch -f', 'switch --force', 'switch --discard-changes',
+  'stash drop', 'stash clear', 'branch -d', 'branch -D', 'branch --delete', 'branch -f', 'branch --force', 'tag -d', 'tag --delete', 'tag -f', 'tag --force',
+  'worktree remove', 'submodule deinit', 'notes remove', 'update-ref -d', 'filter-branch', 'filter-repo', 'reflog expire', 'reflog delete', 'gc', 'prune'];
+// Borran según sus opciones («restore --staged» o «rm --cached» no tocan archivos): los permisos nativos no los listan,
+// salvo estas variantes sin riesgo, y decide el harness.
+const GIT_DELETE_OPTIONAL = ['restore', 'rm', 'clean'];
+const GIT_SAFE_VARIANTS = ['restore --staged', 'restore -S', 'rm --cached', 'clean -n', 'clean --dry-run'];
+
+// Herramientas de versionado que solo crean commits o tags locales: como git normal.
+const COMMIT_TOOLS = ['npm version', 'yarn version', 'pnpm version', 'bun pm version', 'lerna version', 'npx lerna version',
+  'npx standard-version', 'standard-version', 'npx commitizen', 'npx cz', 'cz commit', 'npx git-cz', 'git-cz'];
+// Herramientas que además publican el paquete o la versión: siempre con confirmación, como «npm publish».
+const RELEASE_TOOLS = ['lerna publish', 'npx lerna publish', 'npx release-it', 'release-it', 'npx semantic-release', 'semantic-release',
+  'npx changeset publish', 'mvn release:prepare', 'mvn release:perform', 'cargo release'];
 
 // GitHub / GitLab CLI.
 const FORGE_READ = ['gh pr view', 'gh pr list', 'gh pr diff', 'gh pr checks', 'gh pr status', 'gh issue view', 'gh issue list', 'gh issue status',
@@ -41,11 +58,6 @@ const FORGE_WRITE = ['gh pr create', 'gh pr merge', 'gh pr close', 'gh pr reopen
   'gh repo rename', 'gh repo archive', 'gh workflow run', 'gh run rerun', 'gh run cancel', 'gh secret set', 'gh variable set',
   'glab mr create', 'glab mr merge', 'glab mr close', 'glab mr approve', 'glab mr note', 'glab mr update', 'glab issue create', 'glab issue close',
   'glab issue note', 'glab issue update', 'glab release create', 'glab ci run'];
-
-// Git que descarta trabajo o reescribe el remoto: se confirma con una advertencia explícita.
-const GIT_DESTRUCTIVE = [/^git (?:-\S+ )*push\b.*\s(?:-f|--force|--force-with-lease|--mirror|--delete|-d)(?:[\s=]|$)/i, /^git (?:-\S+ )*push\b.*\s\+\S/i,
-  /^git (?:-\S+ )*reset\b.*--hard/i, /^git (?:-\S+ )*clean\b/i, /^git (?:-\S+ )*checkout\b.*\s(?:--\s+)?\.(?:\s|$)/i, /^git (?:-\S+ )*restore\b/i,
-  /^git (?:-\S+ )*stash (?:drop|clear)\b/i, /^git (?:-\S+ )*commit\b.*\s--amend\b/i, /^git (?:-\S+ )*branch\b.*\s-D\b/, /^git (?:-\S+ )*(?:filter-branch|filter-repo|reflog (?:expire|delete)|gc|prune)\b/i];
 
 // Gestión de servidores MCP desde la terminal: listar es libre; agregar, quitar o autenticar pide confirmación.
 const MCP_READ = /^(?:npx\s+(?:-y\s+)?@?[\w/.-]+\s+)?(?:claude|codex|gemini|opencode|cursor-agent|copilot)\s+mcp\s+(?:list|get|ls|show|status)\b/i;
@@ -70,10 +82,13 @@ const DB_DESTRUCTIVE = [
   /^(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?:-\S+\s+)*[\w:./-]*(?:drop|reset|wipe|fresh|purge|truncate|seed)[\w:./-]*(?:\s|$)/,
 ];
 
-// Borrar archivos o datos: decisión crítica.
-const DELETE_ASK = ['rm', 'rmdir', 'del', 'erase', 'rd', 'unlink', 'shred', 'remove-item', 'ri'];
+// Borrar archivos o datos: siempre con confirmación, también con el plan aprobado.
+const DELETE_ASK = ['rm', 'rmdir', 'del', 'erase', 'rd', 'unlink', 'shred', 'remove-item', 'ri', 'trash', 'rimraf', 'npx rimraf',
+  'docker rm', 'docker rmi', 'docker container rm', 'docker container prune', 'docker image rm', 'docker image prune'];
+// Lo mismo en el código que se pasa en línea a un intérprete (node -e, python3 - <<EOF): es el único que está a la vista.
+const DELETE_CODE = /\bshutil\.rmtree\b|\bos\.(?:remove|unlink|rmdir|removedirs)\b|\.(?:unlink|rmdir)\s*\(|\b(?:rm|rmdir|unlink)Sync\s*\(|\b(?:fs|fsp|promises)\.rm\s*\(|\bFileUtils\.(?:rm|remove)|\bFile\.(?:delete|unlink)\b|\brimraf\b|\bsend2trash\b/;
 
-// Instalar/agregar dependencias: decisión crítica.
+// Instalar o quitar dependencias: lo cubre el plan aprobado; sin plan, se confirma.
 const DEPS_ASK = ['npm install', 'npm i', 'npm add', 'npm uninstall', 'pnpm add', 'pnpm install', 'pnpm remove', 'yarn add', 'yarn remove',
   'go get', 'go install', 'pip install', 'composer require', 'dotnet add', 'npx expo install', 'pod install', 'pod update'];
 
@@ -122,4 +137,4 @@ const OWN_SCRIPTS = ['sdd-harness.js', 'sdd-state.js', 'sdd-status.js', 'sdd-mem
 // workspace --aplicar, worktree) lo confirma el propio harness en todos los clientes.
 const HARNESS_USER_ONLY = ['aprobar', 'directo', 'liberar', 'excepcion', 'excepción', 'apagar', 'encender', 'trabajo aceptar', 'trabajo descartar'];
 
-module.exports = { GIT_READ, GIT_LOCAL, GIT_COMMIT, COMMIT_TOOLS, GIT_WRITE, GIT_DESTRUCTIVE, MCP_READ, MCP_MANAGE, FORGE_READ, FORGE_WRITE, INFRA_ASK, DB_DESTRUCTIVE, DELETE_ASK, DEPS_ASK, SAFE_COMMANDS, DANGEROUS, SECRET_FILES, SECRET_EXCEPTIONS, OWN_SCRIPTS, HARNESS_USER_ONLY };
+module.exports = { GIT_READ, GIT_LOCAL, GIT_COMMIT, GIT_WRITE, GIT_PATCH, GIT_DELETE, GIT_DELETE_OPTIONAL, GIT_SAFE_VARIANTS, COMMIT_TOOLS, RELEASE_TOOLS, MCP_READ, MCP_MANAGE, FORGE_READ, FORGE_WRITE, INFRA_ASK, DB_DESTRUCTIVE, DELETE_ASK, DELETE_CODE, DEPS_ASK, SAFE_COMMANDS, DANGEROUS, SECRET_FILES, SECRET_EXCEPTIONS, OWN_SCRIPTS, HARNESS_USER_ONLY };

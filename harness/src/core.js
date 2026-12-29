@@ -50,7 +50,7 @@ function avisoApagado(cfg) {
   const origen = local ? 'con «sdd-harness.js apagar»' : 'con la clave «apagado» de .sdd/harness.json';
   const volver = local ? 'Para volver a encenderlo, el usuario ejecuta «sdd-harness.js encender» (tú no puedes).' : 'Para volver a encenderlo, el usuario quita esa clave de .sdd/harness.json (tú no puedes).';
   if (cfg.apagado === 'todo') return `El usuario APAGÓ el harness por completo en este proyecto (${origen}): no hay GATE, sensores ni protección de secretos o git por código. Trabaja como un asistente normal, sin flujos [SDD], sin sub-agentes y sin plan. ${volver}`;
-  return `El usuario APAGÓ el flujo del harness en este proyecto (${origen}): responde y edita directo, como un asistente normal. No anuncies flujos [SDD], no lances sub-agentes, no presentes plan ni preguntes «¿Apruebo la implementación?». Siguen vigentes: commit y resto de git con confirmación, secretos protegidos y permisos. ${volver}`;
+  return `El usuario APAGÓ el flujo del harness en este proyecto (${origen}): responde y edita directo, como un asistente normal. No anuncies flujos [SDD], no lances sub-agentes, no presentes plan ni preguntes «¿Apruebo la implementación?». Siguen vigentes: confirmar lo que borra o es de alto impacto, secretos protegidos y permisos. ${volver}`;
 }
 
 /**
@@ -342,6 +342,13 @@ function onPre(ev) {
     freezeWork(ev, 'conversación');
     return gate.editBlockReason(st, cfg);
   };
+  // Con el plan aprobado (o «directo») no se vuelve a preguntar por lo que el plan ya cubre: solo por lo que borra y lo
+  // de alto impacto. permisos.confirmaciones «siempre» (y el modo estricto) lo desactivan.
+  const approved = () => {
+    if (cfg.permisos.confirmaciones === 'siempre') return false;
+    if (!gate.workApproved(st, cfg)) gateBlock(); // el «sí» puede estar solo en la conversación guardada
+    return gate.workApproved(st, cfg);
+  };
   if (t.kind === 'shell' && t.command) {
     const r = policy.checkCommand(t.command);
     const target = r.decision !== 'deny' && tainted && exfilTarget(t.command);
@@ -350,10 +357,8 @@ function onPre(ev) {
     if (r.decision === 'deny') out = deny(r.reason);
     else if (sec) out = deny(`secreto en un comando que escribe archivos (${sec}): no escribas claves ni tokens en el proyecto, tampoco por comandos. Léelo de una variable de entorno o del gestor de secretos.`);
     else if (target) out = criticalDecision(ev, cfg, A.forCommand(ev, t.command), leakReason(target));
-    else if (r.decision === 'ask' && r.critical) {
-      // Git con aprobación nativa de la herramienta (Codex: reglas "prompt"; OpenCode: permiso "ask"): la pide ella, sin doble confirmación.
-      out = r.gitRule && ev.nativeGitAsk ? null : criticalDecision(ev, cfg, A.forCommand(ev, t.command), r.reason);
-    } else {
+    else if (r.critical && !(r.plan && approved())) out = criticalDecision(ev, cfg, A.forCommand(ev, t.command), r.reason);
+    else {
       // Antes de la aprobación se explora libremente: solo se frenan los comandos que pueden escribir archivos
       const g = r.decision !== 'allow' && writes && gateBlock();
       if (g) out = deny(`${g} Mientras tanto puedes leer, buscar, inspeccionar y correr tests o lint; lo que se frena es modificar archivos.`);
@@ -362,11 +367,17 @@ function onPre(ev) {
     }
     if (out) logEv(ev, { evento: 'comando', decision: out.decision, detalle: `${firstWord(t.command)}: ${out.reason}` });
     // Un comando que puede modificar archivos y va a correr (o espera tu confirmación): antes, punto de restauración.
-    if (r.decision !== 'allow' && (!out || out.decision === 'ask')) checkpoint(ev, st, cfg, null, ws);
+    // También el git que ya no se confirma: un checkout, un merge o un reset cambian los archivos.
+    if ((r.decision !== 'allow' || r.git) && (!out || out.decision === 'ask')) checkpoint(ev, st, cfg, null, ws);
     if (!out && r.decision === 'allow' && ev.canRewrite && !t.background && cfg.salida.compactar && isCompactable(t.command)) {
       // Comando ruidoso y seguro: se envuelve para que la IA reciba errores y resumen, no miles de líneas.
       const b64 = Buffer.from(t.command.trim(), 'utf8').toString('base64');
-      return { rewrite: `node "${fwd(SDD_HOME)}/bin/sdd-salida.js" ${b64} ${Number(cfg.salida.maxCaracteres) || 4000}` };
+      return { rewrite: `node "${fwd(SDD_HOME)}/bin/sdd-salida.js" ${b64} ${Number(cfg.salida.maxCaracteres) || 4000}`, ...(ev.nativeAsk && approved() ? { reason: tag('cubierto por el plan aprobado') } : {}) };
+    }
+    // Si el harness no opina, un cliente con diálogo propio pregunta por cada comando que no conoce y el trabajo se
+    // detiene a mitad del plan. Las reglas deny y ask del cliente siguen valiendo.
+    if (!out && ev.nativeAsk && (approved() || (r.decision === 'allow' && r.git))) {
+      return { decision: 'allow', reason: tag(r.git ? 'git sin confirmación (no borra ni descarta trabajo)' : 'cubierto por el plan aprobado') };
     }
     return out;
   }
@@ -385,9 +396,13 @@ function onPre(ev) {
     let validada = (t.paths || []).length > 0;
     for (const p of t.paths || []) {
       const r = policy.checkPath(p, 'write');
-      if (!(r.decision === 'allow' && (r.inside || r.memoriaAgente))) validada = false;
+      const covered = (r.plan || r.temporal) && approved();
+      if (!covered && !(r.decision === 'allow' && (r.inside || r.memoriaAgente))) validada = false;
       if (r.decision === 'deny') out = deny(r.reason);
-      else if (r.decision === 'ask' && r.critical) out = criticalDecision(ev, cfg, A.forEdit(ev, r.inside ? r.rel : r.abs, t.contents), r.reason);
+      else if (covered) {
+        const sec = seg.secretosEnCodigo !== false && (t.contents || []).map(findCodeSecret).find(Boolean);
+        if (sec) out = deny(`secreto en un archivo (${sec}): no escribas claves ni tokens; léelos de una variable de entorno o del gestor de secretos.`);
+      } else if (r.decision === 'ask' && r.critical) out = criticalDecision(ev, cfg, A.forEdit(ev, r.inside ? r.rel : r.abs, t.contents), r.reason);
       else if ((r.inside && isMemory(r.rel)) || r.memoriaAgente) {
         const sec = (t.contents || []).map(findSecret).find(Boolean);
         if (sec) out = deny(`la memoria del proyecto no guarda secretos (${sec}). Describe el dato sin su valor (por ejemplo: "la clave está en el vault, ruta X").`);
@@ -411,7 +426,7 @@ function onPre(ev) {
     // Edición que pasó todos los controles: sin el diálogo nativo de la herramienta (que preguntaría por cada archivo).
     // Las reglas deny/ask del propio cliente siguen valiendo; se apaga con permisos.edicionesAutomaticas: false.
     if (validada && ev.nativeAsk && cfg.permisos.edicionesAutomaticas !== false) {
-      return { decision: 'allow', reason: tag('edición validada por el harness (dentro del proyecto, plan aprobado, sin secretos ni reglas violadas)') };
+      return { decision: 'allow', reason: tag('edición validada por el harness (plan aprobado, sin secretos ni reglas violadas)') };
     }
     return null;
   }

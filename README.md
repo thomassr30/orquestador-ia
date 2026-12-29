@@ -88,7 +88,7 @@ Para algo trivial no hace falta plan: `cambia el título a "Clientes", directo`.
 
 | | |
 |---|---|
-| **Permisos por código** | Nada de PR ni issues en GitHub/GitLab/Azure Repos, tampoco por MCP (los work items de Azure Boards se escriben con tu confirmación: son tickets, no código). Commit y el git que no es local recuperable (push, merge, rebase, reset, `stash pop`…) solo con tu confirmación, para ese comando exacto; `add`, `fetch`, `stash` y crear ramas, libres. Las ediciones dentro del proyecto no piden confirmación por archivo. Secretos protegidos y comandos destructivos bloqueados. Pide confirmación para infraestructura, bases de datos, borrados, dependencias y configurar servidores MCP. |
+| **Permisos por código** | Nada de PR ni issues en GitHub/GitLab/Azure Repos, tampoco por MCP (los work items de Azure Boards se escriben con tu confirmación: son tickets, no código). Apruebas el plan una vez y el trabajo corre completo: ni las ediciones, ni los comandos, ni el git normal vuelven a preguntar. Siempre se confirma lo que borra (archivos, datos, git que descarta trabajo) y lo de alto impacto (infraestructura, bases de datos, publicar, configurar servidores MCP). Secretos protegidos y comandos destructivos bloqueados. |
 | **Commits sin firma de IA** | Los mensajes de commit sugeridos van sin `Co-Authored-By: Claude`, `Generated with…` ni `Made-with: Cursor`: si aparecen, el harness pide reescribirlos, y un `git commit` que los trae se bloquea. En Claude Code, además, se desactiva la atribución. |
 | **Plan antes de editar (GATE)** | Las ediciones y los comandos que el harness reconoce como escritura quedan bloqueados hasta que respondas `sí`. Se exceptúa lo que el harness reconoce como consulta, saludo, aprobación o pedido directo. |
 | **Verificación al terminar** | Lint, tipos, tests y reglas propias sobre lo que cambió, también por comandos de shell. Cada control queda aprobado, fallido o **no verificado**; lo que no corrió nunca cuenta como aprobado. Node/TS, Angular y Go automáticos; plantillas para Android, iOS y SCSS. |
@@ -109,8 +109,8 @@ Cada protección cae en una de cuatro categorías. Lo que figura como implementa
 
 **Implementado por el harness (código):**
 
-- Decisión sobre cada acción que la herramienta le pasa al hook: escritura en el repositorio de GitHub/GitLab/Azure Repos bloqueada (los work items de Azure Boards piden confirmación); archivos con secretos, comandos destructivos y commits con atribución de IA bloqueados; confirmación para `git commit` (con aviso en `--amend`), el git que no es local y recuperable (push, pull, merge, rebase, reset, restore, checkout, `stash pop/drop`, tags, borrar ramas…), infraestructura, bases de datos (clientes como `psql` o `sqlcmd`, y también borrar o reiniciar datos con un ORM o una herramienta de migraciones: `prisma migrate reset`, `ace migration:fresh`, `typeorm schema:drop`, `docker compose down -v`, scripts como `npm run db:reset`…), borrados, dependencias, MCP que escriben, configuración del harness o de los hooks y escrituras fuera del proyecto (salvo la carpeta temporal del sistema, los worktrees del mismo repositorio y la memoria automática de Claude Code).
-- Sin confirmación: las ediciones dentro del proyecto que pasaron todos los controles (en Claude Code y Copilot el harness responde `allow`, así su diálogo no pregunta por cada archivo; tus reglas `deny`/`ask` de la herramienta siguen valiendo) y el git local recuperable (`add`, `fetch`, `stash` para guardar, `worktree add`, crear una rama).
+- Decisión sobre cada acción que la herramienta le pasa al hook: escritura en el repositorio de GitHub/GitLab/Azure Repos bloqueada (los work items de Azure Boards piden confirmación); archivos con secretos, comandos destructivos y commits con atribución de IA bloqueados; confirmación siempre para lo que borra (`rm`, `find -delete`, borrados en `node -e` o `python -c`) y el git que descarta trabajo (`reset --hard`, `clean`, `restore`, `push --force`, `stash drop`, borrar ramas o tags…), infraestructura, bases de datos (clientes como `psql` o `sqlcmd`, y también borrar o reiniciar datos con un ORM o una herramienta de migraciones: `prisma migrate reset`, `ace migration:fresh`, `typeorm schema:drop`, `docker compose down -v`, scripts como `npm run db:reset`…), publicar, `sudo`, MCP que escriben, configuración del harness o de los hooks y escrituras en carpetas del sistema o de configuración (`/etc`, `~/.zshrc`, `~/.ssh`…). Dependencias y escribir en otras carpetas tuyas, solo si no hay un plan aprobado.
+- Sin confirmación: las ediciones dentro del proyecto que pasaron todos los controles (en Claude Code y Copilot el harness responde `allow`, así su diálogo no pregunta por cada archivo; tus reglas `deny`/`ask` de la herramienta siguen valiendo) ; el git normal (commit, push, pull, merge, rebase, cambiar de rama, `stash`…); con el plan aprobado, cualquier otro comando que no borre ni sea de alto impacto; las escrituras en la carpeta temporal, los worktrees del mismo repositorio y la memoria automática de Claude Code.
 - Las mismas protecciones de rutas para los comandos de shell cuando el destino es reconocible (redirecciones, `sed -i`, `cp`/`mv`, `tee`, cmdlets de PowerShell…). Es de mejor esfuerzo.
 - GATE: sin plan aprobado se bloquean las ediciones y los comandos reconocidos como escritura.
 - Verificación al terminar el turno con resultados explícitos (aprobado, fallido, no verificado, bloqueado, excepción). Lo omitido nunca cuenta como aprobado. Los cambios hechos por shell se detectan con git.
@@ -123,7 +123,7 @@ Cada protección cae en una de cuatro categorías. Lo que figura como implementa
 
 - Invocar el hook en cada acción y respetar `deny` o `ask`. `doctor` puede confirmar que la herramienta invoca los hooks (nivel d), no que respete cada respuesta.
 - El diálogo de confirmación nativo (Claude Code y Copilot).
-- La confirmación de git que escribe en Codex (reglas `prompt`) y OpenCode (permiso `ask`).
+- Una segunda confirmación, propia de la herramienta, para el git que borra: Codex (reglas `prompt`) y OpenCode (permiso `ask`).
 - Los comandos que el harness no reconoce como seguros en modo `normal`: los decide la herramienta con sus propios permisos.
 - Las lecturas fuera del proyecto (salvo archivos con secretos, que se bloquean).
 - El aislamiento de archivos, procesos y red: sandbox de la herramienta o un contenedor.
@@ -152,11 +152,11 @@ Capacidades que declara cada adaptador según su código (`harness/src/adapters/
 | Herramienta | Bloqueo previo | Confirmación | Al terminar el turno | Tras compactar | Resultados observados | Consumo de tokens | Evidencia |
 |---|---|---|---|---|---|---|---|
 | **Claude Code** (CLI, VS Code, JetBrains, desktop) | sí | diálogo nativo | bloquea | reinyecta el contexto | ediciones | medido | declarado, sin confirmar en el cliente real |
-| **Codex** (CLI, app, IDE) | parcial: Bash, `apply_patch` y MCP; hay que aprobar los hooks con `/hooks` | en el chat; git por reglas `prompt` | bloquea | reinyecta el contexto | ediciones | no disponible | declarado, sin confirmar en el cliente real |
+| **Codex** (CLI, app, IDE) | parcial: Bash, `apply_patch` y MCP; hay que aprobar los hooks con `/hooks` | en el chat; el git que borra, también por reglas `prompt` | bloquea | reinyecta el contexto | ediciones | no disponible | declarado, sin confirmar en el cliente real |
 | **Gemini CLI** | sí | en el chat | pide reintentar | reinyecta en el siguiente mensaje | ediciones | no disponible | declarado, sin confirmar en el cliente real |
 | **Cursor** | sí (comandos, lecturas, MCP; en `preToolUse` solo ediciones, tareas y web) | en el chat | pide reintentar (mensaje de seguimiento, máx. 3) | solo guarda la sesión antes; la IA relee la memoria | ediciones | no disponible | declarado, sin confirmar en el cliente real |
 | **GitHub Copilot** (VS Code modo agente, Copilot CLI) | sí (hooks en vista previa) | nativa: pasa `ask`; que el host muestre el diálogo no está verificado | bloquea | solo guarda la sesión antes; la IA relee la memoria | todas las herramientas | no disponible | declarado, sin confirmar en el cliente real |
-| **OpenCode** (plugin) | sí | en el chat; git por permiso `ask` | pide reintentar (mensaje tras `session.idle`) | reinyecta el contexto | todas las herramientas | no disponible | declarado, sin confirmar en el cliente real |
+| **OpenCode** (plugin) | sí | en el chat; el git que borra, también por permiso `ask` | pide reintentar (mensaje tras `session.idle`) | reinyecta el contexto | todas las herramientas | no disponible | declarado, sin confirmar en el cliente real |
 
 - **Salidas compactadas** (errores y resumen en vez de miles de líneas): Claude Code, Codex, Gemini CLI y OpenCode. Cursor y Copilot no permiten reescribir el comando. En Claude Code solo se compacta un comando que tus reglas de permiso ya permiten y que ninguna regla de preguntar o denegar toca: compactar nunca concede un permiso (detalle en [`SECURITY.md`](SECURITY.md)).
 - **Copilot**: funciona con cualquier modelo del selector (también Claude), en sesiones con destino *Copilot*.
@@ -309,7 +309,7 @@ muéstrame cómo se ve /clientes en móvil          → [SDD] Flujo: browser
 - **"sin sdd"** apaga el orquestador **para el resto de la conversación**: la IA trabaja como asistente normal, sin flujos, sub-agentes ni plan. **"con sdd"** lo vuelve a encender. Las reglas de git y secretos siguen activas. Para apagarlo en un proyecto (desde tu terminal) o solo el GATE, ver [Apagar y encender el harness](#apagar-y-encender-el-harness).
 - **Al terminar**, el harness revisa lint, tipos, tests y reglas propias de lo modificado. Si algo falla o un control obligatorio no se pudo verificar, el agente debe corregirlo; no puede presentarlo como verificado. Ver [Verificación de resultados](#verificación-de-resultados).
 - **Sin archivos de trabajo**: análisis, planes y reportes quedan en el chat. Si quieres un documento, pídelo.
-- **Git**: la lectura (`status`, `diff`, `log`, `show`, `blame`) es libre. Commit, push, pull, merge, rebase, reset, stash, checkout y ramas los puede hacer **con tu confirmación**: antes te explica qué hará (en un commit, te muestra el mensaje, sin firmas de IA), y si algo descarta cambios o reescribe la historia o el remoto lo dice.
+- **Git**: lo normal (commit, push, pull, merge, rebase, ramas, stash) lo hace **sin pedirte confirmación**, cuando se lo pides o está en el plan. Si algo borra o descarta trabajo (`reset --hard`, `clean`, `restore`, `push --force`, borrar ramas), te explica qué se pierde y espera tu sí. Los mensajes van sin firmas de IA.
 - **MCP**: puede conectar o configurar servidores MCP (`codex mcp add`, `claude mcp add`, `.mcp.json`…) mostrándote antes el cambio; tú lo confirmas.
 
 <details>
@@ -346,8 +346,8 @@ Hay varias formas de apagarlo, según **hasta dónde** quieras llegar:
 
 | Quieres… | Cómo | Dónde | Sigue activo |
 |---|---|---|---|
-| Trabajar sin el flujo **en esta conversación** | Escribe `sin sdd` (vuelve con `con sdd`) | En el chat | Git con confirmación, secretos, permisos y sensores |
-| Quitar el flujo **en este proyecto** | `apagar` (vuelve con `encender`) | Tu terminal | Git con confirmación, secretos, permisos y puntos de restauración |
+| Trabajar sin el flujo **en esta conversación** | Escribe `sin sdd` (vuelve con `con sdd`) | En el chat | Confirmar lo que borra, secretos, permisos y sensores |
+| Quitar el flujo **en este proyecto** | `apagar` (vuelve con `encender`) | Tu terminal | Confirmar lo que borra, secretos, permisos y puntos de restauración |
 | Apagar **todo** el harness en este proyecto | `apagar --todo --confirmar` (vuelve con `encender`) | Tu terminal | Nada: solo un aviso al iniciar la sesión |
 | Quitar **solo el GATE** y dejar los sensores | `"gate": "nunca"` en `.sdd/harness.json` | Archivo del proyecto | Todo lo demás |
 | Apagar el proyecto **a todo el equipo** | `"apagado": "flujo"` (o `"todo"`) en `.sdd/harness.json` y commitearlo | Archivo del proyecto | Según el nivel, como arriba |
@@ -377,7 +377,7 @@ node "$env:USERPROFILE\.sdd-orquestador\bin\sdd-harness.js" estado
 
 | Nivel | Se apaga | Sigue activo |
 |---|---|---|
-| `apagar` (flujo) | El GATE, los sensores al editar y al terminar, el tope de sub-agentes y los flujos [SDD]: la IA trabaja como asistente normal. Tampoco se escribe `sesion.md` en el repo. | Confirmación de commit y de git, bloqueo de secretos, permisos y puntos de restauración |
+| `apagar` (flujo) | El GATE, los sensores al editar y al terminar, el tope de sub-agentes y los flujos [SDD]: la IA trabaja como asistente normal. Tampoco se escribe `sesion.md` en el repo. | Confirmación de lo que borra y de lo de alto impacto, bloqueo de secretos, permisos y puntos de restauración |
 | `apagar --todo` | Todo: el harness no decide nada en ese proyecto | Solo un aviso al iniciar la sesión. Pide `--confirmar` porque también quita las protecciones de secretos y git |
 
 ### Lo que conviene saber
@@ -566,9 +566,9 @@ Tu herramienta ejecuta los hooks en momentos fijos, y cada uno responde permitir
 |---|---|
 | Al iniciar y tras compactar | Carga la memoria **de este proyecto** (índice, sesión de trabajo y temas disponibles) y el resumen del trabajo verificable. Tras compactar depende de la herramienta (ver [Herramientas compatibles](#herramientas-compatibles)). |
 | Cada mensaje tuyo | Detecta pedidos de cambio, que abren el GATE, y tus aprobaciones (`sí`, `dale`, `directo`). Separa tu texto del contexto que agregan algunas herramientas (archivo abierto, navegador). |
-| Antes de cada comando | **Bloquea** escritura en GitHub o GitLab, commits con una línea de atribución de IA en el mensaje, comandos destructivos, comandos que usan archivos con secretos y comandos que escriben archivos con claves o tokens. **Pide confirmación** para `git commit` (también disfrazado: alias, `npm version`, `release-it`; en `--amend` avisa que reescribe la historia), el git que no es local recuperable (`add`, `fetch`, `stash`, `worktree add` y crear ramas son libres), infraestructura (kubectl, terraform, nube, Vault), clientes de base de datos, borrados, dependencias, `sudo` y configurar servidores MCP. Si el destino de una escritura es reconocible, aplica las mismas protecciones de rutas que a una edición. Antes de aprobar el plan, frena los comandos que reconoce como escritura; lo demás (lectura, tests, lint) corre. Un comando que no reconoce como seguro lo decide la herramienta (en modo `estricto`, pide confirmación). |
+| Antes de cada comando | **Bloquea** escritura en GitHub o GitLab, commits con una línea de atribución de IA en el mensaje, comandos destructivos, comandos que usan archivos con secretos y comandos que escriben archivos con claves o tokens. **Pide confirmación siempre** para lo que borra, el git que descarta trabajo (con las banderas en cualquier posición) o que usa un alias, publicar (`npm publish`, `release-it`), infraestructura (kubectl, terraform, nube, Vault), clientes de base de datos, `sudo` y configurar servidores MCP. **Solo sin plan aprobado**, para dependencias y para escribir en otras carpetas tuyas. Si el destino de una escritura es reconocible, aplica las mismas protecciones de rutas que a una edición. Antes de aprobar el plan, frena los comandos que reconoce como escritura; lo demás (lectura, tests, lint) corre. Un comando que no reconoce como seguro corre si el plan está aprobado; si no hay plan, lo decide la herramienta (en modo `estricto`, pide confirmación). |
 | Antes de cada herramienta MCP | Escribir en GitHub o GitLab por MCP se bloquea; lo que escribe en otros servidores pide confirmación. Navegador y documentación quedan libres. |
-| Antes de cada edición | Sin plan aprobado no se edita código. No se edita `.git` ni archivos con secretos; cambiar la configuración del harness o de los hooks y escribir fuera del proyecto (salvo la carpeta temporal del sistema) piden confirmación. Revisa tus reglas de arquitectura y bloquea claves o tokens reales en el código. La primera modificación del turno guarda antes un **punto de restauración**. |
+| Antes de cada edición | Sin plan aprobado no se edita código. No se edita `.git` ni archivos con secretos; cambiar la configuración del harness o de los hooks y escribir en carpetas del sistema o de configuración piden confirmación; en otras carpetas tuyas, solo sin plan aprobado. Revisa tus reglas de arquitectura y bloquea claves o tokens reales en el código. La primera modificación del turno guarda antes un **punto de restauración**. |
 | Después de cada edición | Chequeo instantáneo: JSON y YAML válidos, marcadores de conflicto de merge, sintaxis de Go. |
 | Al terminar el turno | Si el mensaje de commit sugerido trae una firma de IA (`Co-Authored-By: Claude`…), pide reescribirlo una vez. Detecta con git lo que cambió por comandos de shell. Corre lint, tipos, tests y reglas propias **solo de lo modificado**, por módulo (sirve en monorepos), y clasifica el resultado (ver [Verificación de resultados](#verificación-de-resultados)). Con un trabajo registrado, guarda la evidencia y avisa si el agente dice que terminó sin evidencia. Guarda el estado del trabajo en `.sdd/memoria/sesion.md`. |
 
@@ -721,7 +721,7 @@ En Codex, Gemini CLI, Cursor y OpenCode no hay diálogo de aprobación por llama
 - **Varias pendientes**: responde `sí 1,3` o `sí a todas`. Un `sí` solo no aprueba ninguna; el agente debe mostrártelas numeradas.
 - **Qué se guarda**: un HMAC de la acción con una clave local aleatoria (`~/.sdd-orquestador/clave-aprobaciones`) y una etiqueta sin valores; nunca el comando ni los argumentos.
 - **Claude Code y Copilot** usan su diálogo nativo, que pregunta en cada llamada: ahí la confirmación la gestiona la herramienta.
-- **Git en Codex y OpenCode**: el git que escribe lo confirma la propia herramienta (reglas `prompt` en Codex, permiso `ask` en OpenCode), sin doble pregunta.
+- **Git en Codex y OpenCode**: el git normal pasa sin preguntar (reglas `allow`); el que borra lo confirma el harness en el chat y, por su prefijo, también la herramienta.
 
 Decisiones que solo tomas tú: aprobar el plan (`sdd-harness.js aprobar`), autorizar excepciones (`excepcion`), aceptar o descartar el trabajo (`trabajo aceptar | descartar`), apagar y encender el harness en un proyecto (`apagar`, `encender`) y `sdd-state.js --approve | --accept-exception`. La política le niega esos comandos al agente; ejecútalos desde tu terminal o responde en el chat.
 
@@ -731,7 +731,7 @@ Decisiones que solo tomas tú: aprobar el plan (`sdd-harness.js aprobar`), autor
 
 | Modo | Ante un error interno del harness | Comandos y herramientas no reconocidos |
 |---|---|---|
-| `normal` (por defecto) | Falla cerrada solo para lo crítico (git que escribe, dependencias, infraestructura, MCP que escribe, rutas protegidas): se deniega o, con diálogo nativo, se pide confirmación. Lo demás sigue y queda registrado. | Los decide la herramienta con sus propios permisos (`permisos.porDefecto: "deny"` los bloquea). |
+| `normal` (por defecto) | Falla cerrada solo para lo crítico (lo que borra, dependencias, infraestructura, MCP que escribe, rutas protegidas): se deniega o, con diálogo nativo, se pide confirmación. Lo demás sigue y queda registrado. | Con el plan aprobado corren; sin plan, los decide la herramienta con sus propios permisos (`permisos.porDefecto: "deny"` los bloquea). |
 | `estricto` | Falla cerrada para todo salvo lecturas. | Piden confirmación, igual que las herramientas que el harness no sabe clasificar. |
 
 - La falla cerrada aplica también si el error ocurre en el adaptador, antes de llegar al núcleo (`bin/sdd-hook.js`).
@@ -818,7 +818,7 @@ Hay una configuración global en `~/.sdd-orquestador/harness.json` y otra por pr
 | `sensores.comandos` | Comandos propios por sensor; `{archivos}` se reemplaza por los archivos modificados. Vacío = detección automática. |
 | `sensores.timeoutSeg` · `presupuestoSeg` · `maxBloqueos` | Tiempo por comando (240 s) · tiempo total al terminar el turno (600 s) · veces seguidas que se impide terminar (2). Lo que no alcanza a correr queda «no verificado». |
 | `sensores.paralelo` | Proyectos de un espacio con varios repos que se verifican a la vez al terminar el turno (2 por defecto; `1` = uno tras otro). El turno espera al más lento y no a la suma. El presupuesto de tiempo sigue siendo uno solo. `sdd-harness registro` muestra cuánto tardó cada proyecto y control; si tu equipo se queda corto de CPU o memoria con varios Chrome y `ng build` a la vez, baja el valor a `1`. |
-| `permisos` | `permitir`, `preguntar`, `denegar`: prefijos de comando que se suman a las reglas fijas (`*` al final es comodín). `mcpLibres`, `mcpBloquear`: servidores MCP. `porDefecto`: `ask` (por defecto: lo no reconocido lo decide la herramienta) o `deny`. `permitirSecretos`: `true` desactiva el bloqueo de archivos con secretos (no recomendado). `edicionesAutomaticas`: `true` (por defecto) permite sin el diálogo nativo de Claude Code o Copilot las ediciones dentro del proyecto que pasaron todos los controles del harness; `false` deja que la herramienta pregunte según su propio modo. |
+| `permisos` | `permitir`, `preguntar`, `denegar`: prefijos de comando que se suman a las reglas fijas (`*` al final es comodín). `mcpLibres`, `mcpBloquear`: servidores MCP. `porDefecto`: `ask` (por defecto: lo no reconocido lo decide la herramienta) o `deny`. `permitirSecretos`: `true` desactiva el bloqueo de archivos con secretos (no recomendado). `edicionesAutomaticas`: `true` (por defecto) permite sin el diálogo nativo de Claude Code o Copilot las ediciones dentro del proyecto que pasaron todos los controles del harness; `false` deja que la herramienta pregunte según su propio modo. `confirmaciones`: `plan` (por defecto: con el plan aprobado solo se confirma lo que borra y lo de alto impacto, y el git normal no se confirma nunca) o `siempre` (cada acción crítica, también commit y push; el modo `estricto` lo implica). |
 | `aprobaciones.vigenciaMin` | Minutos que vale una confirmación en el chat, pendiente o aprobada (30). |
 | `presupuesto` | `modo`: `ahorro` (tope 3 sub-agentes) · `normal` (tope 6) · `libre` (sin tope). `maxSubagentes` fija un tope propio. `maxMinutosPorPedido` y `maxTokensSesion`: `null` = desactivados. |
 | `trabajo.maxIntentosSinProgreso` | Intentos seguidos con el mismo resultado fallido que dejan una tarea bloqueada (3). |
@@ -970,11 +970,11 @@ Dos cosas a tener en cuenta:
 - **Editar en un worktree desde la ventana del principal no pide confirmación**: los worktrees del mismo repositorio (y de los repos declarados en el espacio de trabajo) cuentan como parte del proyecto, con las mismas protecciones (`.git`, secretos, configuración). Una carpeta hermana que no es worktree sigue siendo «fuera del proyecto». Los sensores de fin de turno revisan solo las carpetas del espacio: para que verifiquen el worktree, abre la herramienta en él.
 - **La memoria vive fuera del repositorio**, una por carpeta: un worktree nuevo empieza con memoria propia (vacía). Si el proyecto todavía tiene una `.sdd/memoria` antigua versionada, `worktree nuevo` te lo avisa.
 
-**La IA te lo propone, no lo hace por su cuenta.** Crear, mezclar y quitar piden tu confirmación cuando los pide la IA, igual que el `git` equivalente, y el harness le exige anunciarlo antes en una o dos líneas: qué va a hacer y por qué ahora. Algo así:
+**La IA te lo anuncia antes de hacerlo.** Crear y mezclar no piden confirmación, igual que el `git` equivalente; quitar un worktree borra una carpeta, así que ese sí. En una o dos líneas dice qué hace y por qué ahora. Algo así:
 
-> Voy a crear el worktree `fix/login-500` en `../api-fix-login-500`, desde `develop`, para atender esto sin tocar lo que tienes a medias en `feature/reportes`. ¿Lo hago?
+> Voy a crear el worktree `fix/login-500` en `../api-fix-login-500`, desde `develop`, para atender esto sin tocar lo que tienes a medias en `feature/reportes`.
 
-Lo mismo vale para `deshacer --confirmar` y `workspace --aplicar`: el harness no acepta un permiso a secas, sin decirte de qué se trata. `listar` y las vistas previas no molestan, así que la IA puede mirar antes de proponerte algo.
+`deshacer --confirmar` y `workspace --aplicar` sí esperan tu respuesta: el harness no acepta un permiso a secas, sin decirte de qué se trata. `listar` y las vistas previas no molestan, así que la IA puede mirar antes de proponerte algo.
 
 ## Memoria del proyecto
 
@@ -1070,7 +1070,7 @@ En el chat basta con `/sdd-status`.
 | La IA no busca en todos los proyectos de la carpeta o del workspace | `sdd-harness.js workspace` muestra qué detectó. En un workspace multi-raíz, ejecuta `workspace --aplicar` y reinicia la herramienta. Si los repos están en carpetas sin relación, decláralos en `.sdd/workspace.json` (skill `multi-repo`). |
 | La IA rompió algo y quieres volver atrás | `sdd-harness.js deshacer` (vista previa) y luego `deshacer --confirmar`. En proyectos muy grandes, la primera vez ejecuta `sdd-harness.js puntos --iniciar`. |
 | Una confirmación por "contenido externo" no corresponde | Revisa que el comando sea el que pediste y apruébalo. Para desactivar la defensa: `"seguridad": { "contenidoExterno": false }`. |
-| Quieres trabajar sin el orquestador | En el chat: `sin sdd` (hasta `con sdd`). En un proyecto, desde tu terminal: `sdd-harness.js apagar` (sin GATE ni sensores; siguen git, secretos y permisos) y `sdd-harness.js encender` para volver; `apagar --todo --confirmar` lo apaga por completo. Solo el GATE: `"gate": "nunca"` en `.sdd/harness.json`. En todo el equipo: `node install.js --no-hooks` (conserva agentes y skills, pero quita también las protecciones de git y secretos). |
+| Quieres trabajar sin el orquestador | En el chat: `sin sdd` (hasta `con sdd`). En un proyecto, desde tu terminal: `sdd-harness.js apagar` (sin GATE ni sensores; siguen confirmar lo que borra, secretos y permisos) y `sdd-harness.js encender` para volver; `apagar --todo --confirmar` lo apaga por completo. Solo el GATE: `"gate": "nunca"` en `.sdd/harness.json`. En todo el equipo: `node install.js --no-hooks` (conserva agentes y skills, pero quita también las protecciones de git y secretos). |
 
 ## Preguntas frecuentes
 
@@ -1081,7 +1081,7 @@ No. Usa la herramienta y el plan que ya tienes. El harness son scripts locales.
 No por el harness: no usa red ni telemetría. Tu herramienta de IA sigue funcionando como siempre.
 
 **¿Puede hacer commits o abrir PR?**
-Commits sí, con tu confirmación: te muestra el mensaje y el «sí» vale para ese comando, una vez. PR e issues no los crea, ni por MCP. También puede ayudarte con el resto de git (push, merge, rebase, resolver conflictos, `stash pop`…), siempre con tu confirmación; `add`, `fetch`, guardar en `stash` y crear ramas no la piden. El mensaje de commit va sin firmas de IA; si trae una, el commit se bloquea.
+Sí: commit, push, merge, rebase y el resto del git normal los hace sin pedirte confirmación, cuando se lo pides o está en el plan. Lo que borra o descarta trabajo (`reset --hard`, `clean`, `restore`, `push --force`, borrar ramas) espera tu sí. PR e issues no los crea, ni por MCP. El mensaje de commit va sin firmas de IA; si trae una, el commit se bloquea. Para que cada commit y push vuelvan a pedir confirmación: `"permisos": { "confirmaciones": "siempre" }`.
 
 **¿Puedo usar la IA sin el orquestador?**
 Sí: escribe `sin sdd` y el resto de la conversación trabaja como asistente normal (git y secretos siguen protegidos). `con sdd` lo reactiva. Para un solo mensaje sin plan, usa `directo`.
@@ -1110,6 +1110,7 @@ Actualiza la instalación (`npm run update` o `node install.js`). No cambia el e
 | **El GATE se abre por defecto** y solo se abstiene con lo que reconoce como consulta, saludo, aprobación o pedido directo. Antes se abría únicamente al reconocer un pedido de cambio por su texto, y el 59,5% de los pedidos redactados de forma natural pasaban sin plan (medido en `evals/gate/frases.json`). | Nada, salvo que notes que pide plan donde no corresponde. Si prefieres el criterio anterior: `"gate": "pedido"`. Para un pedido puntual sigue valiendo «directo». |
 | **`~` y las variables de home en comandos** pasan por las mismas protecciones que una edición. Las variables de un bucle `for` se resuelven por cada valor, y un destino que no se puede resolver lo cubre el plan aprobado (no pide confirmación aparte). | Nada. |
 | **«sin sdd» dentro de contenido pegado** ya no apaga el orquestador. | Nada. Para apagarlo, escribe la instrucción sola. |
+| **Un plan, una aprobación.** Con el plan aprobado, dependencias, comandos y escrituras en tus carpetas corren sin preguntar, y el git normal (commit, push, merge…) no se confirma nunca. Siempre se confirma lo que borra o descarta trabajo y lo de alto impacto. | Reinstala (`node install.js`) para actualizar los permisos nativos de Claude Code, Codex y OpenCode. Para volver a confirmar cada acción crítica: `"permisos": { "confirmaciones": "siempre" }`. |
 | **Menos confirmaciones.** Ya no se confirman: las ediciones validadas dentro del proyecto (Claude Code y Copilot dejan de preguntar por cada archivo), las ediciones en worktrees del mismo repositorio, la memoria automática de Claude Code, `git add`/`fetch`/`stash`/`worktree add`/crear rama, y los destinos con variables que el mismo comando define o que solo afectan el nombre del archivo. Lo crítico sigue igual. | Reinstala (`node install.js`) para que tus permisos nativos de Claude Code y OpenCode dejen de preguntar por el git local. Para volver a que la herramienta pregunte por cada edición: `"permisos": { "edicionesAutomaticas": false }`. |
 ## Migración a 3.0.0
 

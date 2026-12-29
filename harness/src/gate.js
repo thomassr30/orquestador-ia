@@ -221,7 +221,7 @@ function onPrompt(state, prompt, cfg, opts = {}) {
     state.gate = { estado: 'libre', desde: now };
     notes.push(wasOff
       ? 'Orquestador SDD desactivado por el usuario: responde y edita directo, sin flujos [SDD], sub-agentes ni plan.'
-      : 'El usuario DESACTIVÓ el orquestador SDD para esta conversación: responde y edita directo, como un asistente normal. No anuncies flujos [SDD], no lances sub-agentes, no presentes plan ni preguntes «¿Apruebo la implementación?». Se reactiva si escribe «con sdd». Siguen vigentes: commit y resto de git con confirmación y secretos protegidos.');
+      : 'El usuario DESACTIVÓ el orquestador SDD para esta conversación: responde y edita directo, como un asistente normal. No anuncies flujos [SDD], no lances sub-agentes, no presentes plan ni preguntes «¿Apruebo la implementación?». Se reactiva si escribe «con sdd». Siguen vigentes: confirmar lo que borra o es de alto impacto, y secretos protegidos.');
     return notes;
   }
 
@@ -279,6 +279,12 @@ function approveFromTranscript(state, cfg) {
   return true;
 }
 
+/**
+ * ¿El usuario ya dijo que sí a este trabajo? Con el plan aprobado o el pedido marcado «directo». No cuenta el GATE
+ * apagado ni «sin sdd»: ahí no hubo un plan que aprobar.
+ */
+const workApproved = (state, cfg) => cfg.gate !== 'nunca' && state.sdd !== 'off' && ['aprobado', 'libre'].includes(state.gate.estado);
+
 /** Motivo de bloqueo para editar, o null si se puede. */
 function editBlockReason(state, cfg) {
   if (cfg.gate === 'nunca' || state.sdd === 'off') return null;
@@ -294,4 +300,4 @@ function editBlockReason(state, cfg) {
 const FIGMA = /figma\.com\/(file|design|proto|board)\//i;
 const mencionaFuente = text => { const t = String(text || ''); return TICKET.test(t) || FIGMA.test(t); };
 
-module.exports = { mencionaFuente, onPrompt, onStop, editBlockReason, approveFromTranscript, classify, isAcceptance, isApproval, isPureApproval, isOnlyApproval, isChangeRequest, isConsulta, requiresPlan, switchScope, asksUser, userText, GATE_QUESTION };
+module.exports = { mencionaFuente, onPrompt, onStop, editBlockReason, workApproved, approveFromTranscript, classify, isAcceptance, isApproval, isPureApproval, isOnlyApproval, isChangeRequest, isConsulta, requiresPlan, switchScope, asksUser, userText, GATE_QUESTION };

@@ -9,38 +9,62 @@ const { Policy, splitSegments } = require('../src/policy');
 const p = new Policy({ root: '/tmp/proyecto' });
 const d = c => p.checkCommand(c).decision;
 
-test('git: lectura libre; commit y el resto con confirmación crítica (aunque venga disfrazado)', () => {
-  for (const c of ['git status', 'git log --oneline | head -5', 'git -C "mi dir" diff', 'git --no-pager log', 'git branch', 'git stash list', '"C:\\Program Files\\Git\\bin\\git.exe" status']) assert.strictEqual(d(c), 'allow', c);
-  for (const c of ['git commit -m x', 'git commit --amend --no-edit', 'cmd /c "git commit -m x"', 'bash -lc "git commit -am x"', 'echo $(git commit -m x)',
-    'git -c core.pager=cat commit', 'git commit-tree abc', 'git config alias.ci commit', 'git -c alias.c=commit c -m x', 'npm version patch', 'npx release-it', 'release-it --ci']) {
+const siempre = new Policy({ root: '/tmp/proyecto', config: { confirmaciones: 'siempre' } });
+/** Se confirma siempre, también con el plan aprobado. */
+const seConfirma = r => r.decision === 'ask' && r.critical === true && !r.plan;
+/** Se confirma solo si no hay un plan aprobado. */
+const loCubreElPlan = r => r.decision === 'ask' && r.critical === true && r.plan === true;
+
+const GIT_NORMAL = ['git commit -m x', 'git commit --amend --no-edit', 'cmd /c "git commit -m x"', 'bash -lc "git commit -am x"', 'echo $(git commit -m x)', 'git -c core.pager=cat commit', 'git commit-tree abc',
+  'git push origin main', 'git push -u origin feature/x', 'git push --follow-tags', 'git -C x push', 'cd x && git push', 'cmd /c "git push"', 'bash -lc "git add . && git push"', 'git pull --rebase', 'git merge main', 'git rebase --continue',
+  'git checkout main', 'git checkout -b y origin/y', 'git switch -c y', 'git reset HEAD~1', 'git stash pop', 'git tag', 'git tag -a v1 -m x', 'git restore --staged src/a.ts', 'git rm --cached a.ts', 'git clean -nd',
+  'npm version patch', 'npx standard-version', 'find . -exec git push \\;'];
+const GIT_BORRA = ['git push --force origin main', 'git push origin main --force', 'git push -uf origin x', 'git push --force-with-lease', 'git push origin +main', 'git push origin :vieja', 'git push origin --delete vieja',
+  'git reset --hard HEAD~1', 'powershell -NoProfile -Command "git reset --hard"', 'git clean -fd', 'git restore src/a.ts', 'git restore --staged --worktree a.ts', 'git checkout -- src/a.ts', 'git checkout .', 'git checkout HEAD src/a.ts', 'git checkout src/a.ts',
+  'git stash drop', 'git stash clear', 'git branch -d x', 'git branch -D main', 'git tag -d v1', 'git worktree remove ../x', 'git rm src/a.ts', 'git filter-branch --all', 'git reflog expire --all', 'bash -lc "git push --force"', 'cd x && git add . && git push -f'];
+
+test('git: lectura y escritura normal sin confirmación; lo que borra o descarta trabajo se confirma siempre', () => {
+  for (const c of ['git status', 'git log --oneline | head -5', 'git -C "mi dir" diff', 'git --no-pager log', 'git branch', 'git reflog', 'git stash list', '"C:\\Program Files\\Git\\bin\\git.exe" status']) assert.strictEqual(d(c), 'allow', c);
+  for (const c of GIT_NORMAL) {
     const r = p.checkCommand(c);
-    assert.strictEqual(r.decision, 'ask', c);
-    assert.strictEqual(r.critical, true, c);
+    assert.strictEqual(r.decision, 'allow', c);
+    assert.strictEqual(r.git, true, `${c}: toca el repositorio (punto de restauración)`);
   }
-  assert.match(p.checkCommand('git commit -m x').reason, /crea un commit/);
-  assert.strictEqual(p.checkCommand('git commit -m x').gitRule, true, 'commit normal: la herramienta puede pedir la aprobación nativa');
-  for (const c of ['cmd /c "git commit -m x"', 'bash -lc "git commit -am x"', 'echo $(git commit -m x)', 'git -c alias.c=commit c -m x', 'cmd /c "git push"']) assert.ok(!p.checkCommand(c).gitRule, `disfrazado, sin aprobación nativa: ${c}`);
-  const amend = p.checkCommand('git commit --amend --no-edit');
-  assert.match(amend.reason, /reescribe el último commit/);
-  assert.ok(!amend.gitRule, 'amend: siempre con la explicación del harness');
-  assert.match(p.checkCommand('npm version patch').reason, /herramienta de versionado/);
-  for (const c of ['git commit -m "feat: x\\n\\nCo-Authored-By: Claude <noreply@anthropic.com>"', 'git commit -m "feat: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>"',
+  for (const c of GIT_BORRA) {
+    const r = p.checkCommand(c);
+    assert.ok(seConfirma(r), c);
+    assert.match(r.reason, /no se puede deshacer fácilmente/, c);
+  }
+  for (const c of ['npx release-it', 'release-it --ci', 'npx semantic-release', 'lerna publish']) assert.ok(seConfirma(p.checkCommand(c)), `publica: ${c}`);
+});
+
+test('git: un alias o una configuración que ejecuta comandos se confirma; lo no reconocido lo cubre el plan', () => {
+  for (const c of ['git config alias.ci commit', 'git -c alias.c=commit c -m x', 'git config alias.x "!rm -rf y"', 'git -c core.sshCommand=./x.sh push']) assert.ok(seConfirma(p.checkCommand(c)), c);
+  for (const c of ['git ci -m x', 'git config user.name x']) assert.ok(loCubreElPlan(p.checkCommand(c)), c);
+  assert.strictEqual(d('git config --get alias.ci'), 'allow');
+  assert.ok(!p.checkCommand('git apply x.patch').critical, 'un parche no se confirma…');
+  assert.strictEqual(d('git apply x.patch'), 'ask', '…pero antes del plan lo frena el GATE');
+});
+
+test('commit: la atribución de IA se bloquea venga como venga, y el texto del mensaje no se lee como comandos', () => {
+  const IA = 'Co-Authored-By: Claude <noreply@anthropic.com>';
+  for (const c of [`git commit -m "feat: x\\n\\n${IA}"`, `git commit -m "feat: x\n\n${IA}"`, `git ci -m "feat: x\n\n${IA}"`, `git commit -F - <<'EOF'\nfeat: x\n\n${IA}\nEOF`,
     'git commit -m "$(cat <<\'EOF\'\nfeat: x\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\nEOF\n)"', 'git commit -m "fix: y" -m "Made-with: Cursor"']) {
     const r = p.checkCommand(c);
     assert.strictEqual(r.decision, 'deny', c);
     assert.match(r.reason, /quita la línea de atribución/, c);
   }
-  assert.strictEqual(d('git commit -m "feat: x\\n\\nCo-authored-by: Juan Pérez <juan@empresa.cl>"'), 'ask', 'coautor humano: no es atribución de IA');
-  for (const c of ['git -C x push', 'cd x && git push', 'git checkout -b y', 'git stash pop', 'git stash drop', 'git branch -D main', 'cmd /c "git push"', 'powershell -NoProfile -Command "git reset --hard"',
-    'bash -lc "git add . && git push"', 'git merge main', 'git rebase --continue', 'git pull', 'git ci -m x', 'git restore src/a.ts', 'git checkout -- src/a.ts', 'git tag -a v1 -m x', 'git clean -fd']) {
-    const r = p.checkCommand(c);
-    assert.strictEqual(r.decision, 'ask', c);
-    assert.strictEqual(r.critical, true, c);
-  }
-  assert.match(p.checkCommand('git push --force origin main').reason, /no se puede deshacer/);
-  assert.match(p.checkCommand('git reset --hard HEAD~1').reason, /no se puede deshacer/);
-  assert.strictEqual(p.checkCommand('git push origin main').gitRule, true, 'push normal: la herramienta puede pedir la aprobación nativa');
-  assert.ok(!p.checkCommand('git push --force').gitRule, 'push forzado: siempre con la explicación del harness');
+  assert.strictEqual(d('git commit -m "feat: x\\n\\nCo-authored-by: Juan Pérez <juan@empresa.cl>"'), 'allow', 'coautor humano: no es atribución de IA');
+  assert.strictEqual(d('git log --grep "Co-Authored-By: Claude"'), 'allow', 'buscarla en el historial es lectura');
+  for (const c of ['git commit -m "$(cat <<\'EOF\'\nfeat(x): quita el "módulo" (viejo) => nuevo\n\nrm del módulo viejo\nnpm install ya no hace falta\nEOF\n)"', 'git commit -F - <<\'EOF\'\nfix: x\n\nrm algo > nada\nEOF', 'git commit -m "v $(date +%F)"']) assert.strictEqual(d(c), 'allow', c);
+  // Lo que sí se ejecuta dentro del mensaje se sigue mirando
+  assert.ok(seConfirma(p.checkCommand('git commit -m "$(rm -r src)"')));
+  assert.ok(seConfirma(p.checkCommand('git commit -m "$(cat <<EOF\n$(rm -r src)\nEOF\n)"')), 'delimitador sin comillas: el shell expande el cuerpo');
+});
+
+test('permisos.confirmaciones «siempre»: también el git normal se confirma (comportamiento anterior)', () => {
+  for (const c of ['git commit -m x', 'git push origin main', 'git stash pop', 'npm version patch', ...GIT_BORRA]) assert.ok(seConfirma(siempre.checkCommand(c)), c);
+  for (const c of ['git add .', 'git fetch', 'git status']) assert.strictEqual(siempre.checkCommand(c).decision, 'allow', c);
 });
 
 test('MCP: listar libre; agregar, quitar o autenticar servidores y editar su configuración pide confirmación', () => {
@@ -64,11 +88,32 @@ test('GitHub/GitLab: consulta sí, escritura no', () => {
 });
 
 test('decisiones críticas piden confirmación', () => {
-  for (const c of ['kubectl get pods', 'rm -rf build', 'npm install lodash', 'terraform apply', 'psql -c "select 1"', 'sudo apt install x', 'docker push img']) {
-    const r = p.checkCommand(c);
-    assert.strictEqual(r.decision, 'ask', c);
-    assert.strictEqual(r.critical, true, c);
-  }
+  for (const c of ['kubectl get pods', 'rm -rf build', 'npx rimraf dist', 'docker rm -f db', 'docker rmi app', 'terraform apply', 'psql -c "select 1"', 'sudo apt install x', 'docker push img', 'npm publish']) assert.ok(seConfirma(p.checkCommand(c)), c);
+  for (const c of ['npm install lodash', 'npm uninstall lodash', 'go get x', 'pip install x']) assert.ok(loCubreElPlan(p.checkCommand(c)), c);
+  // En un comando compuesto gana lo que se confirma siempre, esté donde esté
+  for (const c of ['npm install lodash && rm -rf build', 'rm -rf build && npm install lodash', 'git push && rm -r x']) assert.ok(seConfirma(p.checkCommand(c)), c);
+});
+
+test('código en línea: lo que borra se confirma; el resto no se lee como comandos de shell', () => {
+  for (const c of [`node -e "require('fs').rmSync('x')"`, 'python3 -c "import os; os.remove(1)"', "python3 - <<'EOF'\nimport shutil\nshutil.rmtree('build')\nEOF"]) assert.ok(seConfirma(p.checkCommand(c)), c);
+  for (const c of ['node -e "console.log(1)"', "python3 - <<'EOF'\ndel x\ngit = 1\nprint(git > 2)\nEOF"]) assert.ok(!p.checkCommand(c).critical, c);
+  assert.strictEqual(d('grep -rn unlinkSync src'), 'allow', 'buscar el texto no es borrar');
+  assert.ok(seConfirma(p.checkCommand('bash <<EOF\nrm -r x\nEOF')), 'un heredoc para el shell sí son comandos');
+});
+
+test('fuera del proyecto: carpetas corrientes del usuario las cubre el plan; sistema y configuración, siempre se confirman', () => {
+  const { HOME } = require('../src/paths');
+  const w = f => p.checkPath(path.join(HOME, f), 'write');
+  for (const f of ['Documents/otro/a.ts', 'Library/Logs/app/web.log', 'Library/Caches/app/detener.sh', '.cache/x/a']) assert.ok(loCubreElPlan(w(f)), f);
+  for (const f of ['.zshrc', '.config/x', 'Library/LaunchAgents/a.plist', 'AppData/Roaming/x', 'Documents/otro/.git/config', 'Documents/otro/.claude/settings.json']) assert.ok(seConfirma(w(f)), f);
+  assert.ok(seConfirma(p.checkPath('/etc/hosts', 'write')));
+});
+
+test('descartar la salida y la carpeta de borradores de Claude Code no son «escribir fuera del proyecto»', () => {
+  const { writeTargets } = require('../src/policy');
+  for (const c of ['M=$(node x.js 2>/dev/null)', '(npm run x >/dev/null)', 'echo x > /dev/stderr']) assert.deepStrictEqual(writeTargets(c), [], c);
+  assert.deepStrictEqual(writeTargets('echo x > app/(grupo)/page.tsx'), ['app/(grupo)/page.tsx'], 'los paréntesis propios de la ruta se conservan');
+  if (process.platform !== 'win32') for (const f of ['/tmp/claude-501/s/1/scratchpad/t.log', ...(process.platform === 'darwin' ? ['/private/tmp/claude-501/s/1/scratchpad/t.log'] : [])]) assert.ok(p.checkPath(f, 'write').temporal, f);
 });
 
 test('destructivos y secretos se bloquean', () => {
@@ -100,6 +145,11 @@ test('configuración del usuario: denegar y preguntar', () => {
   assert.strictEqual(q.checkCommand('make deploy prod').decision, 'deny');
   assert.strictEqual(q.checkCommand('node scripts/seed.js').critical, true);
   assert.strictEqual(q.checkCommand('make test').decision, 'allow');
+  // Lo que el usuario pidió confirmar manda sobre el git libre y sobre lo que cubre el plan; el bloqueo sigue primero
+  const g = new Policy({ root: '/tmp/proyecto', config: { preguntar: ['git push', 'npm install', 'git commit'] } });
+  for (const c of ['git push origin main', 'cd x && git push', 'npm install lodash']) assert.ok(seConfirma(g.checkCommand(c)), c);
+  assert.strictEqual(g.checkCommand('git pull').decision, 'allow');
+  assert.strictEqual(g.checkCommand('git commit -m "x" -m "Made-with: Cursor"').decision, 'deny');
 });
 
 test('rutas: secretos, .git, configuración del harness y fuera del proyecto', () => {
@@ -122,10 +172,6 @@ test('git local y recuperable sin confirmación: add, fetch, stash push, worktre
     'git stash', 'git stash push -m wip', 'git stash save wip', 'git worktree add ../api-29563 -b feature/29563', 'git branch feature/x', 'git branch feature/x develop',
     'git ls-remote origin', 'git rev-list --count HEAD', 'git config --get-regexp alias', 'git check-ignore -v a.log']) {
     assert.strictEqual(d(c), 'allow', c);
-  }
-  // Lo que descarta trabajo, toca el remoto o crea commits sigue siendo crítico
-  for (const c of ['git add . && git commit -m x', 'git stash pop', 'git branch -d x', 'git worktree remove ../x', 'git push']) {
-    assert.strictEqual(p.checkCommand(c).critical, true, c);
   }
 });
 
@@ -206,8 +252,6 @@ done; cat ios/index.ts | sed -n 10,16p`;
   // Si el heredoc lo recibe un intérprete o git, el cuerpo se sigue analizando
   assert.strictEqual(p.checkCommand('bash <<EOF\nrm -rf /\nEOF').decision, 'deny');
   assert.strictEqual(p.checkCommand('cat <<EOF | bash\nrm -rf /\nEOF').decision, 'deny');
-  assert.strictEqual(p.checkCommand('git commit -m "$(cat <<EOF\nfeat: x\nEOF\n)"').critical, true);
-  assert.strictEqual(p.checkCommand('git push origin main').critical, true, 'git de escritura sigue siendo crítico');
   // GATE: una sustitución que solo lee no es escritura; una que escribe sí
   assert.strictEqual(mayWrite('n=$(grep -n "x" src/a.js | cut -d: -f1); sed -n "1,5p" src/a.js'), false);
   assert.strictEqual(mayWrite('x=$(sed -i s/a/b/ src/a.js)'), true);
@@ -248,7 +292,7 @@ test('GATE: antes de aprobar se explora libremente; solo se frena lo que puede e
 
 test('comandos indirectos: se clasifica lo que de verdad se ejecuta (xargs, find -exec, find -delete, … | sh)', () => {
   const crit = c => { const r = p.checkCommand(c); return r.decision === 'ask' && r.critical === true; };
-  for (const c of ['ls | xargs rm', 'ls | xargs -n1 -I{} rm {}', 'find . -name "*.tmp" -delete', 'find . -exec rm {} \\;', 'find . -execdir unlink {} +', 'echo "rm -rf x" | sh', 'cat script | bash -s', 'find . -exec git push \\;']) {
+  for (const c of ['ls | xargs rm', 'ls | xargs -n1 -I{} rm {}', 'find . -name "*.tmp" -delete', 'find . -exec rm {} \\;', 'find . -execdir unlink {} +', 'echo "rm -rf x" | sh', 'cat script | bash -s', 'find . -exec git push --force \\;']) {
     assert.ok(crit(c), c);
   }
   // Lo que solo lee sigue libre

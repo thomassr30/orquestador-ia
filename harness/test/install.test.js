@@ -25,24 +25,23 @@ test('instala el harness en las 6 herramientas', () => {
   assert.strictEqual(ours(claude.hooks.PreToolUse), 1);
   assert.ok(claude.hooks.PreToolUse.some(g => JSON.stringify(g).includes('hook-del-usuario')), 'respeta los hooks del usuario');
   for (const ev of ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'PreCompact']) assert.strictEqual(ours(claude.hooks[ev]), 1, ev);
-  assert.ok(claude.permissions.ask.includes('Bash(git commit:*)'), 'commit con confirmación');
-  assert.ok(claude.permissions.ask.includes('Bash(npm version:*)'), 'herramientas que crean commits con confirmación');
-  assert.ok(!claude.permissions.deny.some(r => /commit|npm version/.test(r)), 'commit ya no está en deny');
   assert.ok(claude.permissions.deny.includes('Bash(gh pr create:*)'), 'la escritura en la forja sigue bloqueada');
-  assert.ok(claude.permissions.ask.includes('Bash(git push:*)'), 'push con confirmación');
-  for (const r of ['Bash(git add:*)', 'Bash(git fetch:*)', 'Bash(git stash)', 'Bash(git stash push:*)']) {
-    assert.ok(claude.permissions.allow.includes(r), `git local sin preguntar: ${r}`);
-    assert.ok(!claude.permissions.ask.includes(r), `git local no queda en ask (ask gana sobre allow): ${r}`);
+  for (const r of ['Bash(git add:*)', 'Bash(git stash)', 'Bash(git commit:*)', 'Bash(git push:*)', 'Bash(git merge:*)', 'Bash(git stash pop:*)', 'Bash(git restore --staged:*)', 'Bash(npm version:*)']) {
+    assert.ok(claude.permissions.allow.includes(r), `git sin preguntar: ${r}`);
+    assert.ok(!claude.permissions.ask.includes(r), `no queda en ask (ask gana sobre allow): ${r}`);
   }
-  assert.ok(claude.permissions.ask.includes('Bash(git stash pop:*)'), 'stash pop con confirmación');
+  for (const r of ['Bash(git push --force:*)', 'Bash(git reset --hard:*)', 'Bash(git branch -D:*)', 'Bash(git stash drop:*)', 'Bash(git worktree remove:*)', 'Bash(npx semantic-release:*)']) assert.ok(claude.permissions.ask.includes(r), `borra o publica: con confirmación: ${r}`);
   assert.deepStrictEqual(claude.attribution, { commit: '', pr: '' }, 'sin líneas de atribución en commits y PR');
   assert.ok(claude.permissions.ask.includes('Bash(psql:*)'));
   const codex = read('.codex/hooks.json');
   assert.strictEqual(ours(codex.hooks.Stop), 1);
-  assert.match(fs.readFileSync(path.join(HOME, '.codex/rules/sdd-orquestador.rules'), 'utf8'), /prefix_rule\(pattern = \["git","commit"\], decision = "prompt"/, 'commit: Codex pide la aprobación');
-  assert.match(fs.readFileSync(path.join(HOME, '.codex/rules/sdd-orquestador.rules'), 'utf8'), /prefix_rule\(pattern = \["npm","version"\], decision = "prompt"/);
-  assert.doesNotMatch(fs.readFileSync(path.join(HOME, '.codex/rules/sdd-orquestador.rules'), 'utf8'), /\["git","commit"\], decision = "forbidden"|commit nunca/);
-  assert.match(fs.readFileSync(path.join(HOME, '.codex/rules/sdd-orquestador.rules'), 'utf8'), /prefix_rule\(pattern = \["git","push"\], decision = "prompt"/, 'push: Codex pide la aprobación');
+  const rules = fs.readFileSync(path.join(HOME, '.codex/rules/sdd-orquestador.rules'), 'utf8');
+  for (const c of ['"git","commit"', '"git","push"', '"npm","version"']) assert.ok(rules.includes(`pattern = [${c}], decision = "allow"`), `Codex no pregunta: ${c}`);
+  for (const c of ['"git","push","--force"', '"git","reset","--hard"', '"git","branch","-D"', '"npx","semantic-release"']) assert.ok(rules.includes(`pattern = [${c}], decision = "prompt"`), `Codex pregunta: ${c}`);
+  // OpenCode: gana la última regla que coincide
+  const oc = Object.entries(read('.config/opencode/opencode.json').permission.bash);
+  const last = cmd => oc.filter(([k]) => new RegExp(`^${k.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test(cmd)).map(([, v]) => v).pop();
+  for (const [cmd, v] of [['git push origin main', 'allow'], ['git commit -m x', 'allow'], ['git restore --staged a', 'allow'], ['git restore a', 'ask'], ['git push --force', 'ask'], ['git clean -fd', 'ask'], ['gh pr create', 'deny']]) assert.strictEqual(last(cmd), v, `OpenCode: ${cmd}`);
   const gem = read('.gemini/settings.json');
   assert.strictEqual(gem.theme, 'GitHub');
   assert.strictEqual(ours(gem.hooks.AfterAgent), 1);

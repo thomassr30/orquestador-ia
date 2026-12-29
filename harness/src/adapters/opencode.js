@@ -13,7 +13,7 @@ const capacidades = {
   bloqueoPrevio: 'si', aprobacion: 'chat', finDeTurno: 'reintenta', compactacion: 'reinyecta', resultados: 'todas', sesion: 'si', consumo: 'no_disponible', aislamiento: 'desconocido',
   notas: {
     bloqueoPrevio: 'tool.execute.before lanza un error con el motivo (sdd-harness.js:55) para todas las herramientas',
-    aprobacion: 'sin diálogo nativo: error + confirmación en el chat (sdd-harness.js:25 nativeAsk false); git de escritura lo confirma OpenCode con su permiso "ask" (nativeGitAsk, sdd-harness.js:25)',
+    aprobacion: 'sin diálogo nativo: error + confirmación en el chat (sdd-harness.js:25 nativeAsk false); git que borra lo pregunta además OpenCode con su permiso "ask" (install.js OPENCODE_RULES)',
     finDeTurno: 'session.idle → un mensaje nuevo a la sesión cuando ya terminó: no bloquea (sdd-harness.js:86-92)',
     compactacion: 'experimental.session.compacting agrega el contexto (sdd-harness.js:80-83) y la memoria va en cada system prompt (sdd-harness.js:74-77)',
     resultados: 'tool.execute.after agrega el aviso a la salida de cualquier herramienta (sdd-harness.js:59-65)',

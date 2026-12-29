@@ -26,11 +26,11 @@ function parse(native, input, env) {
 function format(native, r, ev) {
   if (native === 'PreToolUse' && r.rewrite) {
     // Claude Code evalúa sus reglas contra el comando envuelto, no el original: solo se compacta lo que tus reglas ya
-    // permiten y ninguna regla de preguntar o denegar toca (claude-permisos.js). Si no, el harness no opina y Claude
-    // evalúa el comando original con tus reglas, como si el compactador no existiera.
+    // permiten y ninguna regla de preguntar o denegar toca (claude-permisos.js). Si no, Claude evalúa el comando original
+    // con tus reglas; con el plan aprobado (r.reason) va permitido: tus reglas de preguntar y denegar siguen valiendo.
     let allowed = false;
     try { allowed = permite(ev && ev.root, ((ev && ev.toolInput) || {}).command).ok; } catch { allowed = false; }
-    if (!allowed) return {};
+    if (!allowed) return r.reason ? { stdout: json({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: r.reason } }) } : {};
     return { stdout: json({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: '[harness] comando ya permitido por tus reglas; salida compactada', updatedInput: { ...((ev && ev.toolInput) || {}), command: r.rewrite } } }) };
   }
   if (native === 'PreToolUse' && r.decision) {

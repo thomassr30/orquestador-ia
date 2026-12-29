@@ -8,7 +8,7 @@ const { shortHash } = require('./util');
 const Apagado = require('./apagado');
 
 const DEFAULTS = {
-  apagado: false,                  // false · flujo (sin GATE, sensores ni tope de sub-agentes; siguen git, secretos y permisos) · todo (el harness no decide nada). Ver sdd-harness apagar
+  apagado: false,                  // false · flujo (sin GATE, sensores ni tope de sub-agentes; siguen secretos y permisos) · todo (el harness no decide nada). Ver sdd-harness apagar
   gate: 'auto',                   // auto: todo exige plan salvo consulta, saludo o aprobación · pedido: solo pedidos reconocidos (anterior) · siempre · nunca
   modo: 'normal',                  // normal · estricto: falla cerrada salvo lecturas, herramientas desconocidas y "ask" no críticos piden aprobación
   sensores: {
@@ -21,7 +21,8 @@ const DEFAULTS = {
     maxBloqueos: 2,                // veces seguidas que se impide terminar con sensores en rojo
     paralelo: 2,               // proyectos del espacio que se verifican a la vez (1 = uno tras otro)
   },
-  permisos: { permitir: [], preguntar: [], denegar: [], mcpLibres: [], mcpBloquear: [], porDefecto: 'ask', permitirSecretos: false, edicionesAutomaticas: true },
+  permisos: { permitir: [], preguntar: [], denegar: [], mcpLibres: [], mcpBloquear: [], porDefecto: 'ask', permitirSecretos: false, edicionesAutomaticas: true,
+    confirmaciones: 'plan' }, // plan: con el plan aprobado solo se confirma lo que borra y lo de alto impacto; git normal, nunca · siempre: cada acción crítica, también git
   salida: { compactar: true, maxCaracteres: 4000 }, // salidas largas de tests/lint/build → errores + resumen
   // ahorro | normal | libre · tope de sub-agentes por mensaje del usuario · minutos por pedido y tokens por sesión
   // (desactivados: null; los tokens solo se miden donde el cliente los expone, hoy Claude Code)
@@ -92,6 +93,8 @@ function loadConfig(root, projectDir) {
   if (!Array.isArray(cfg.sensores.obligatorios)) cfg.sensores.obligatorios = [];
   const lists = k => layers.flatMap(l => (l && l.permisos && l.permisos[k]) || []);
   cfg.permisos = { ...cfg.permisos, permitir: lists('permitir'), preguntar: lists('preguntar'), denegar: lists('denegar'), mcpLibres: lists('mcpLibres'), mcpBloquear: lists('mcpBloquear') };
+  // En modo estricto cada acción crítica se confirma, aunque el plan esté aprobado
+  if (cfg.modo === 'estricto' || cfg.permisos.confirmaciones !== 'plan') cfg.permisos.confirmaciones = 'siempre';
   cfg.reglas = layers.flatMap(l => (l && l.reglas) || []);
   if (!['auto', 'pedido', 'siempre', 'nunca'].includes(cfg.gate)) cfg.gate = 'auto';
   if (!Array.isArray(cfg.sensores.alTerminar)) cfg.sensores.alTerminar = [];
@@ -105,7 +108,7 @@ function loadConfig(root, projectDir) {
 
 /**
  * Nivel «flujo»: la IA trabaja como un asistente normal. Sin GATE, sin sensores (ni al editar ni al terminar) y sin tope
- * de sub-agentes. No toca `permisos`, `seguridad` ni `deshacer`: git con confirmación, secretos y puntos de restauración siguen.
+ * de sub-agentes. No toca `permisos`, `seguridad` ni `deshacer`: confirmar lo que borra, secretos y puntos de restauración siguen.
  */
 function aplicarFlujo(cfg) {
   cfg.gate = 'nunca';
