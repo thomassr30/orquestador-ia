@@ -288,6 +288,11 @@ test('GATE: antes de aprobar se explora libremente; solo se frena lo que puede e
     'find . -name "*.ts" | xargs grep -l HttpClient', 'npm ls react', 'node --version', 'du -sh src', 'npx eslint src', 'npx prettier --check .']) assert.ok(!mayWrite(c), c);
   for (const c of ['sed -i s/a/b/ x', 'echo x > a.ts', 'cp a b', 'npx prettier --write .', 'npx eslint --fix .', 'npm run format', 'node scripts/gen.js', 'sh .githooks/pre-push',
     'ng generate component x', 'go mod tidy', 'find . -name "*.orig" | xargs rm', 'Set-Content a.txt x', 'npx vitest run -u']) assert.ok(mayWrite(c), c);
+  // El git normal no es una edición, tampoco acompañado de algo que el harness no reconoce
+  for (const c of ['git push && sleep 5', 'git push -u origin f/x && jq .version package.json', 'git add -A && git commit -m "x" && echo "$(git ls-remote origin | cut -f1)"', 'git commit -F - <<\'EOF\'\nfeat: x > y\nEOF\nsleep 1',
+    'git checkout -b f/x; sleep 1', 'git branch', 'gh run watch 1 --exit-status', 'until [ "$(gh run view 1 --json status --jq .status)" = completed ]; do sleep 5; done']) assert.ok(!mayWrite(c), c);
+  for (const c of ['git apply x.patch && sleep 1', 'git am x.mbox', 'git push && node scripts/gen.js', 'git push && echo x > a.ts', 'git diff > a.patch', 'git checkout -- src/a.js', 'git reset --hard && sleep 1', 'git restore a.js',
+    'git push && npm run format', 'git -c alias.x=!cmd x', 'git subcomando-raro', 'gh pr checkout 1', 'gh run rerun 1']) assert.ok(mayWrite(c), c);
 });
 
 test('comandos indirectos: se clasifica lo que de verdad se ejecuta (xargs, find -exec, find -delete, … | sh)', () => {

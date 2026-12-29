@@ -374,13 +374,19 @@ function segmentMayWrite(seg, extra) {
   if (exe === 'find' && toks.includes('-delete')) return true;
   // «… | sh»: ejecuta texto como comandos (puede escribir cualquier cosa)
   if (/^(?:sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd)$/.test(exe) && (toks.length === 1 || /^(?:-s|-|-i)$/.test(toks[1] || ''))) return true;
+  // Git: el mismo criterio que al clasificarlo. El normal no es una edición; un parche, lo que borra o descarta y lo no
+  // reconocido sí. Va antes de las banderas de abajo: el «-u» de «git push -u» no es el de «jest -u».
+  if (/^git(\s|$)/.test(n.norm)) {
+    const g = classifyGit(n, seg, { ...extra, confirmAll: false });
+    return !!g && g.decision !== 'allow';
+  }
   // Linters y tests que corrigen o reescriben archivos (eslint --fix, prettier --write, jest -u…)
   if (toks.some(t => /^(--fix|--write|-w|--fix-type|-u|--updatesnapshot|--update-snapshots?|--update)$/.test(t))) return true;
   if (matchesAny(n.norm, R.SAFE_COMMANDS) || readOnlyVariant(n.norm, n.tokens) || ownScript(n.tokens)) return false;
   if (WRITE_TOOLS.has(exe)) return true;
   if (exe === 'sed') return toks.some(t => /^(-i|--in-place)/.test(t));
   if (/^g?awk$/.test(exe)) return toks.some(t => /inplace/.test(t));
-  if (exe === 'git' || /^(gh|glab)$/.test(exe)) return !matchesAny(n.norm.slice(exe.length + 1), R.GIT_READ) && !matchesAny(n.norm, R.FORGE_READ);
+  if (/^(git|gh|glab)$/.test(exe)) return !matchesAny(n.norm, R.FORGE_READ);
   if (RUNNERS.has(exe) || RUNNERS.has(toks[0])) {
     // Versiones, listados e información: lectura. El resto (scripts, generadores, formateadores) puede escribir.
     return !toks.slice(1).every(t => /^(-v|--version|version|-version|--help|-h|help|list|ls|outdated|view|info|why|env|doctor|config|get|show|tree|--info)$/.test(t) || t.startsWith('-'));

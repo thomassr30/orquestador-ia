@@ -74,6 +74,8 @@ test('sin plan aprobado nada de eso queda cubierto: el GATE frena lo que escribe
   assert.strictEqual(await bash(sid, d, 'npm install lodash'), 'ask');
   assert.notStrictEqual(await bash(sid, d, 'npm run e2e'), 'allow', 'sin plan, decide Claude con las reglas del usuario');
   assert.strictEqual(await bash(sid, d, 'git push'), 'allow', 'git normal no depende del plan');
+  for (const c of ['git push && sleep 5', 'git add -A && git commit -m x && echo "$(git ls-remote origin | cut -f1)"', 'gh run watch 1 --exit-status']) assert.notStrictEqual(await bash(sid, d, c), 'deny', c);
+  for (const c of ['git push && node scripts/generar.js', 'git apply cambio.patch', 'git push && echo x > a.js']) assert.strictEqual(await bash(sid, d, c), 'deny', `GATE: ${c}`);
   // Un pedido nuevo vuelve a exigir plan: la aprobación anterior no lo cubre
   await nativo('claude', 'Stop', { ...claudeBase(sid)(d), last_assistant_message: '¿Apruebo la implementación? (sí / no / ajustes)' });
   await nativo('claude', 'UserPromptSubmit', { ...claudeBase(sid)(d), prompt: 'sí' });
