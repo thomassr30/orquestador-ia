@@ -46,12 +46,34 @@ const { HOME, SDD_HOME, fwd } = require(path.join(SRC, 'paths'));
 const argv = process.argv.slice(2);
 // Opciones con valor: --motivo "x", --json '{…}', --archivo ruta, --responsable nombre (también --opcion=valor)
 // --json lleva valor solo en «trabajo plan --json '{…}'»; en doctor es una bandera (salida para máquinas)
-const VALUED = ['--motivo', '--archivo', '--responsable', '--explicar', '--sesion', '--para', '--donde', '--tarea', '--respuesta', '--desde', '--ruta', '--sin-base', '--usuario', '--solo', '--trabajo', ...(argv[0] === 'trabajo' ? ['--json'] : [])];
+const VALUED = ['--contrato-ci','--rondas','--rapido','--profundo','--paralelos','--inactividad','--intentos', '--alterno', '--rol', '--proveedor', '--revertir', '--validar-reversion', '--ci', '--reparar', '--tarea-ci', '--pasos', '--segundos', '--por-paso', '--autonomia','--pr-id', '--vista', '--agente', '--base', '--desplegar', '--comprobar','--motivo', '--archivo', '--responsable', '--explicar', '--sesion', '--para', '--donde', '--tarea', '--respuesta', '--desde', '--ruta', '--sin-base', '--usuario', '--solo', '--trabajo', ...(argv[0] === 'trabajo' ? ['--json'] : [])];
 const opt = name => { const i = argv.indexOf(name); if (i >= 0) return argv[i + 1]; const eq = argv.find(a => a.startsWith(`${name}=`)); return eq ? eq.slice(name.length + 1) : undefined; };
 const motivo = opt('--motivo') || '';
 const positional = argv.filter((a, i) => !a.startsWith('--') && !VALUED.includes(argv[i - 1]));
 const flags = new Set(argv.filter(a => a.startsWith('--')));
-const [cmd = 'estado', arg] = positional;
+const [cmd = 'estado', arg] = flags.has('--help') || flags.has('-h') ? ['ayuda'] : positional;
+if (['configurar','ejecutar','entregar'].includes(cmd)) {
+  const seen = new Set();
+  for (const [i, arg] of argv.entries()) {
+    const key = arg.split('=')[0];
+    if (!VALUED.includes(key)) continue;
+    const value = arg === key ? argv[i+1] : arg.slice(key.length+1);
+    if (!value?.trim() || value.startsWith('--') || (seen.has(key) && key !== '--rol')) {
+      console.error('Falta el valor o se repite la opción ' + key);
+      process.exit(1);
+    }
+    seen.add(key);
+  }
+}
+const Engine = require(path.join(SRC, 'execution-engine'));
+const T4 = require(path.join(SRC, 'trabajo'));
+function selected(strict = false) {
+  const sessions = S.listSessions(root).filter(x => !x.danado);
+  const id = opt('--sesion');
+  if (id && !sessions.some(s => s.sesion === id)) throw Error('Sesión desconocida. Consulta sdd estado.');
+  if (strict && !id && sessions.length > 1) throw Error('Hay varias sesiones. Indica --sesion ID para elegir el trabajo.');
+  return sessions.find(s => !id || s.sesion === id);
+}
 const root = findProjectRoot(cmd === 'perfil' ? (opt('--ruta') || process.cwd()) : ['registro', 'eventos', 'puntos', 'deshacer', 'excepcion', 'excepción', 'trabajo'].includes(cmd) ? process.cwd() : (arg || process.cwd()));
 const spaceLine = () => {
   try {
@@ -81,11 +103,12 @@ function changedFiles() {
  * ni contenido de archivos: el mensaje del usuario y el objetivo vienen ya recortados y redactados por el
  * estado. «v» sube solo si la forma cambia de manera incompatible.
  */
-function estadoJson() {
+function estadoJson(pin) {
   const G = require(path.join(SRC, 'gate'));
   const sessions = S.listSessions(root);
   const cfg = loadConfig(root);
-  const s = sessions.find(x => !x.danado) || sessions[0] || null;
+  const s = pin ? sessions.find(x => x.sesion === pin) : selected() || sessions[0] || null;
+  if (pin && !s) throw Error('Sesión no disponible.');
   const version = f => { try { return require(f).version || null; } catch { return null; } };
   const instalado = () => { try { return JSON.parse(fs.readFileSync(path.join(SDD_HOME, 'manifest.json'), 'utf8')).version || null; } catch { return null; } };
   let espacio = null;
@@ -97,9 +120,10 @@ function estadoJson() {
   let trabajo = null;
   try {
     const T = require(path.join(SRC, 'trabajo'));
-    const st = T.status(root);
+    const st = T.status(root, { sesion: s?.sesion });
     if (st && st.problema) trabajo = { problema: st.problema };
-    else if (st && st.trabajo) trabajo = {
+    else if (st && st.trabajo && !st.ajeno) trabajo = {
+      progreso: Engine.progress(st),
       estado: st.estado,
       tecnico: st.tecnico,
       objetivo: st.trabajo.objetivo || '',
@@ -119,7 +143,7 @@ function estadoJson() {
     proyecto: { ruta: fwd(root), nombre: path.basename(root) },
     espacio,
     harness: { repo: version(path.join(__dirname, '..', 'package.json')), instalado: instalado(), sddHome: fwd(SDD_HOME), estadoDir: fwd(S.projectDir(root)) },
-    config: { gate: cfg.gate, modo: cfg.modo, presupuesto: cfg.presupuesto, problemas: cfg.problemas || [] },
+    ultimoPaso: s?.ultimoPaso || null, pausa: !!s?.pausa, config: { autonomia: cfg.autonomia, gate: cfg.gate, modo: cfg.modo, presupuesto: cfg.presupuesto, problemas: cfg.problemas || [] },
     sesiones: sessions.length,
     sesion: s ? { id: s.sesion, herramienta: s.herramienta || null, actualizado: s.actualizado || null, turno: s.turno || 0, danado: !!s.danado, compactado: !!s.compactado, recuperacion: s.recuperacion || null } : null,
     gate: s && !s.danado ? {
@@ -127,7 +151,7 @@ function estadoJson() {
       desde: s.gate.desde || null,
       via: s.gate.via || null,
       sdd: s.sdd === 'off' ? 'off' : 'on',
-      bloqueaEdiciones: !!G.editBlockReason(s, cfg),
+      bloqueaEdiciones: !!s.pausa || !!G.editBlockReason(s, cfg),
       mensajeUsuario: s.mensajeUsuario || '',
       objetivo: s.objetivo || '',
     } : null,
@@ -159,7 +183,15 @@ function estado() {
   const sl = spaceLine(); if (sl) console.log(sl);
   const apagadoLinea = lineaApagado(loadConfig(root)); if (apagadoLinea) console.log(apagadoLinea);
   if (!sessions.length) { console.log('Sin actividad registrada del harness en este proyecto.'); return; }
-  const s = sessions[0];
+  const s = selected() || sessions[0];
+  const view = estadoJson();
+  const p = view.trabajo?.progreso;
+  if (s.pausa) console.log('En pausa · reanuda desde el chat o con sdd reanudar');
+  if (p) {
+    console.log(view.trabajo.objetivo);
+    console.log(p.hechas + '/' + p.total + ' tareas verificadas · ' + p.estado);
+    if (!s.pausa && !view.gate?.bloqueaEdiciones && !view.aprobaciones.pendientes.length) console.log(Engine.instruction(p) || p.faltan.slice(0, 3).join(' · '));
+  }
   if (s.danado) { console.log(`Última sesión: ${s.sesion} — estado DAÑADO (ilegible). El próximo evento lo recupera en modo restrictivo (plan por aprobar, sin confirmaciones vigentes).`); return; }
   console.log(`Última sesión: ${s.sesion} (${s.herramienta || '—'}) · actualizada ${String(s.actualizado || '').replace('T', ' ').slice(0, 16)}`);
   if (s.recuperacion) console.log(`Estado recuperado el ${String(s.recuperacion.en).slice(0, 16).replace('T', ' ')}: ${s.recuperacion.motivo} (modo restrictivo)`);
@@ -168,7 +200,7 @@ function estado() {
   console.log(`GATE: ${GATE[s.gate.estado] || s.gate.estado}${s.sdd === 'off' ? ' · orquestador DESACTIVADO en esta conversación ("con sdd" lo reactiva)' : ''}`);
   if (s.mensajeUsuario) console.log(`Tu último mensaje, según el harness: «${s.mensajeUsuario}»${s.gate.via ? ` · aprobado desde ${s.gate.via}` : ''}`);
   const files = s.cambios.filter(f => !f.startsWith('.sdd/'));
-  console.log(`Archivos modificados: ${files.length ? files.join(', ') : '—'}`);
+  console.log(`Archivos modificados: ${files.length > 5 && !flags.has('--detalle') ? files.length + ' archivos (ver con --detalle)' : files.length ? files.join(', ') : '—'}`);
   if (s.punto) console.log(`Último punto de restauración: ${s.punto.error ? 'no se pudo guardar (ver doctor)' : `${s.punto.id} · deshacer con: sdd-harness.js deshacer`}`);
   const sens = s.sensores;
   const verdict = !sens ? 'sin ejecutar' : sens.estado
@@ -525,7 +557,7 @@ async function trabajo() {
   const T = require(path.join(SRC, 'trabajo'));
   const sub = positional[1] || 'estado';
   const id = positional[2];
-  const last = S.listSessions(root).find(s => !s.danado) || {};
+  const last = selected(['aceptar','descartar'].includes(sub)) || {};
   const sel = { sesion: last.sesion, trabajo: opt('--trabajo') };
   const out = r => { if (r && r.tarea) console.log(`${r.tarea.id}: ${T.ETAREA[r.tarea.estado] || r.tarea.estado}${r.tarea.motivo ? ` — ${r.tarea.motivo}` : ''}`); };
   try {
@@ -565,8 +597,14 @@ async function trabajo() {
       const src = opt('--json') || (opt('--archivo') ? fs.readFileSync(path.resolve(opt('--archivo')), 'utf8') : (id === '-' ? fs.readFileSync(0, 'utf8') : ''));
       if (!src) { console.log('Uso: trabajo plan --json \'{"objetivo":…,"requisitos":[…],"tareas":[{"id":…,"titulo":…,"requisitos":[…],"archivos":["src/…"]}]}\' | --archivo plan.json | - (stdin)'); process.exitCode = 2; return; }
       let raw; try { raw = JSON.parse(src); } catch (e) { console.log(`El plan no es JSON válido: ${e.message}`); process.exitCode = 2; return; }
+      if (!sel.sesion && !S.listSessions(root).length) sel.sesion = 'terminal';
       const r = T.setPlan(root, raw, { ...sel, sinBase: opt('--sin-base') });
       if (!r.ok) { console.log(`Plan rechazado:\n${r.errores.map(e => `  - ${e}`).join('\n')}`); process.exitCode = 2; return; }
+      if (sel.sesion === 'terminal') S.updateState(root,sel.sesion,s => {
+        s.herramienta = 'terminal';
+        s.gate = { estado:'pendiente', conPlan:true, desde:new Date().toISOString() };
+        s.objetivo = r.trabajo.objetivo;
+      });
       console.log(r.propuesta ? 'El plan aprobado no se modifica: el nuevo quedó como PROPUESTA y se aplicará cuando el usuario lo apruebe (GATE).' : 'Plan registrado. Preséntalo al usuario: su aprobación lo congela.');
       if (opt('--sin-base')) console.log('Quedó registrado que el plan no se apoya en archivos existentes. Díselo al usuario junto al plan: es parte de lo que aprueba.');
       return;
@@ -625,7 +663,7 @@ async function trabajo() {
 const verificadoEstado = e => e === 'aprobado' || e === 'excepcion';
 
 function excepcion() {
-  const last = S.listSessions(root).find(s => !s.danado);
+  const last = selected(true);
   if (!last || !last.sensores || !last.sensores.huella) { console.log('No hay una verificación registrada en este proyecto.'); return; }
   const pend = V.pendingControls(last.sensores);
   if (!pend.length) { console.log('La última verificación no tiene controles pendientes.'); return; }
@@ -663,11 +701,16 @@ function registro() {
 }
 
 function aprobar() {
-  const last = S.listSessions(root)[0];
+  const last = selected(true);
+  if (last && opt('--trabajo') && T4.load(root, { sesion: last.sesion }).id !== opt('--trabajo')) throw Error('El trabajo no pertenece a la sesión seleccionada.');
   if (!last) { console.log('No hay sesiones del harness en este proyecto.'); return; }
-  S.updateState(root, last.sesion, st => { st.gate = { estado: 'aprobado', desde: new Date().toISOString() }; });
+  const frozen = T4.freeze(root, { sesion:last.sesion, via:'terminal', trabajo:opt('--trabajo') });
+  if (frozen) {
+    S.log(root, { sesion:last.sesion, herramienta:'terminal', evento:'trabajo', decision:'congelado' });
+    console.log('El plan registrado del trabajo quedó congelado.');
+  }
+  S.updateState(root, last.sesion, st => { st.gate = { estado: 'aprobado', desde: new Date().toISOString(), via:'terminal' }; });
   S.log(root, { herramienta: 'terminal', evento: 'gate', decision: 'aprobado', detalle: 'aprobado manualmente por el usuario' });
-  try { if (require(path.join(SRC, 'trabajo')).freeze(root, { sesion: last.sesion, via: 'terminal', trabajo: opt('--trabajo') })) console.log('El plan registrado del trabajo quedó congelado.'); } catch (e) { console.log(`Aviso: no se pudo congelar el plan del trabajo (${e.message}).`); }
   console.log(`Plan aprobado para la sesión ${last.sesion} (${last.herramienta || '—'}). Pídele al agente que continúe.`);
 }
 
@@ -1025,6 +1068,113 @@ function pedirOculto(mensaje) {
   });
 }
 
-const cmds = { estado, doctor, sensores, registro, eventos, aprobar, consumo, reglas, puntos, deshacer, workspace, worktree, perfil, apagar, encender, excepcion, 'excepción': excepcion, 'linea-base': lineaBase, trabajo, credencial, credenciales: credencial, hooks: () => { const rows = clientes(); imprimirClientes(rows); if (rows.some(r => r.falla)) process.exitCode = 1; } };
+function ayuda() {
+  console.log(`SDD 4.2 · Desarrollo y verificación
+  sdd proyectos [--json]              Sesiones recientes por proyecto
+  sdd configurar [--autonomia MODO] [--pasos N] [--segundos N] [--por-paso N] [--intentos N] [--confirmar]
+  sdd estado [--detalle | --json]    Progreso, decisiones y verificaciones
+  sdd panel [--vista URL]             Panel en vivo con enlace a la aplicación local
+  sdd metricas [--json]               Continuidad, avisos y recuperación
+  sdd trabajo listar                  Elegir un objetivo o retomar con trabajo usar ID
+  sdd trabajo estado                  Criterios, tareas y evidencias
+  sdd siguiente                       Próxima tarea disponible
+  sdd pausar | reanudar               Controlar la sesión
+  sdd ejecutar --agente "comando"     Procesar la cola aprobada con un ejecutor local
+  sdd ejecutar --agente CMD [--rol nombre=CMD] [--alterno CMD]
+    [--paralelos 1..8] [--inactividad SEG] [--rapido CMD] [--profundo CMD] [--aprender]
+  sdd entregar --ci CMD [--reparar CMD --tarea-ci ID --contrato-ci TEXTO --rondas 1..3] --confirmar
+  sdd entregar --proveedor github|gitlab|azure [--pr --base main | --pr-id N] --confirmar
+  sdd entregar --desplegar CMD --comprobar CMD [--revertir CMD --validar-reversion CMD] --confirmar
+  sdd doctor | registro | eventos      Diagnóstico y actividad
+  sdd puntos | deshacer               Restauración
+Usa --sesion ID si hay varias conversaciones. Más comandos: ${Object.keys(cmds).join(', ')}`);
+}
+function numberOption(flag, max, fallback) {
+  const value=opt(flag);
+  if (value===undefined) return fallback;
+  if (!/^[1-9]\d*$/.test(value) || Number(value)>max) throw Error(flag+' admite enteros de 1 a '+max);
+  return Number(value);
+}
+async function control() {
+  const s = selected(cmd !== 'siguiente');
+  if (!s) throw Error('No hay una sesión activa.');
+  const sel = { sesion: s.sesion };
+  if (['pausar', 'reanudar'].includes(cmd)) {
+    S.updateState(root, s.sesion, x => { x.pausa = cmd === 'pausar'; });
+    console.log(cmd === 'pausar' ? 'Pausa solicitada. Terminará el paso actual.' : 'Sesión habilitada. Continúa en el chat o con sdd ejecutar.');
+    return;
+  }
+  const p = Engine.progress(T4.status(root, sel));
+  if (!p) throw Error('Sin trabajo vinculado. Consulta sdd trabajo listar.');
+  const cfg = loadConfig(root);
+  const routing = {fast:opt('--rapido'),deep:opt('--profundo'),learn:flags.has('--aprender'),
+    idle:numberOption('--inactividad',86400,0),alterno:opt('--alterno')};
+  if (cmd === 'entregar') return require(path.join(SRC, 'delivery')).deliver(root, sel, cfg, { proveedor:opt('--proveedor'), revertir:opt('--revertir'), validarReversion:opt('--validar-reversion'),
+    routing, contract:opt('--contrato-ci'), rounds:numberOption('--rondas',3,3), ci:opt('--ci'), reparar:opt('--reparar'), tareaCI:opt('--tarea-ci'),
+    pr: flags.has('--pr'), prId: opt('--pr-id'), base: opt('--base'), confirmar: flags.has('--confirmar'), desplegar: opt('--desplegar'), comprobar: opt('--comprobar') });
+  if (cmd === 'siguiente') {
+    if (s.pausa || cfg.apagado || s.sdd === 'off' || s.gate.estado !== 'aprobado' || s.aprobaciones.pendientes.length) {
+      p.siguiente = null;
+      p.disponibles = [];
+      p.estado = s.pausa ? 'en pausa' : 'sin autorización activa';
+    }
+    console.log(flags.has('--json') ? JSON.stringify(p) : s.pausa ? 'En pausa' : Engine.instruction(p) || [p.estado, ...p.faltan].join('\n'));
+    return;
+  }
+  if (!opt('--agente')) throw Error('Indica --agente con el comando de confianza que lee la tarea por entrada estándar.');
+  if (!['autonomo', 'entrega'].includes(cfg.autonomia)) throw Error('El modo actual no habilita el ejecutor.');
+  const roles = new Map();
+  for (const [i, key] of argv.entries()) {
+    if (key !== '--rol' && !key.startsWith('--rol=')) continue;
+    const [name,...args] = (key === '--rol' ? argv[i+1] : key.slice(6)).split('=');
+    if (!/^[a-z0-9_-]+$/i.test(name) || !args.join('=').trim()) throw Error('Usa --rol nombre=comando');
+    roles.set(name,args.join('='));
+  }
+  const result = await Engine.execute(root, sel, cfg, opt('--agente'), console.log, { roles,...routing,parallel:numberOption('--paralelos',8,1) });
+  console.log(JSON.stringify(result, null, 2));
+  if (!result?.completo) process.exitCode = 2;
+}
+function metricas() {
+  const sesion = selected()?.sesion;
+  if (!sesion) throw Error('No hay sesiones registradas.');
+  const metrics = require(path.join(SRC, 'quality')).metrics(root, sesion, T4.status(root,{sesion}));
+  if (flags.has('--json')) return console.log(JSON.stringify(metrics,null,2));
+  console.log('Sesión ' + sesion + ' · ' + metrics.eventos + ' eventos registrados');
+  console.log(metrics.planesAprobados + ' planes aprobados · ' + metrics.continuaciones + ' continuaciones solicitadas · ' + metrics.turnosConPregunta + ' turnos con pregunta');
+  console.log('Comandos · ' + metrics.comandosConsultados + ' enviados a confirmación · ' + metrics.comandosDenegados + ' denegados');
+  console.log('Asignaciones · ' + metrics.asignaciones + ' · alternas ' + metrics.reasignaciones + ' · reanudaciones ' + metrics.reanudaciones);
+  console.log('Concurrencia máxima solicitada por lote · '+metrics.paralelos+' · inactividad '+metrics.inactivos+' · caracteres ahorrados '+metrics.ahorrados);
+  console.log('Trabajo · ' + metrics.verificadas + '/' + metrics.tareas + ' verificadas · ' + metrics.recuperadas + ' recuperadas · UI ' + metrics.uiVerificadas + '/' + metrics.ui);
+}
+function panel() {
+  const session = selected();
+  let vista;
+  if (opt('--vista')) {
+    const url = new URL(opt('--vista'));
+    if (!['http:', 'https:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+        url.username || url.password || url.search || url.hash) throw Error('Usa una vista local sin credenciales ni parámetros.');
+    vista = url.href;
+  }
+  const pause = session && ((value, id) => {
+    if (encodeURIComponent(session.sesion) !== id || !S.listSessions(root).some(s => !s.danado && s.sesion === session.sesion)) throw Error('Cambió la sesión.');
+    S.updateState(root, session.sesion, x => { x.pausa = value; });
+  });
+  require(path.join(SRC, 'panel')).serve(() => ({ ...estadoJson(session?.sesion), vista }), pause)
+    .on('error', err => { console.error('No se pudo abrir el panel local: ' + err.message); process.exitCode = 1; });
+}
+function configurar() {
+  const r = require(path.join(SRC,'terminal')).configure(root,opt,flags.has('--confirmar'));
+  if (flags.has('--json')) return console.log(JSON.stringify(r,null,2));
+  console.log(r.estado + ' · ' + r.archivo + '\nModo ' + r.autonomia);
+  for (const [k,v] of Object.entries(r.limites)) console.log('  ' + k + ' · ' + v);
+  if (r.estado === 'vista previa') console.log('Para guardar, añade --confirmar.');
+}
+function proyectos() {
+  const rows = require(path.join(SRC,'terminal')).projects();
+  if (flags.has('--json')) return console.log(JSON.stringify(rows,null,2));
+  if (!rows.length) console.log('Sin sesiones recientes.');
+  for (const r of rows) console.log([r.proyecto,r.sesion,r.estado,r.ultimoPaso,r.pendientes ? r.pendientes+' decisiones' : ''].filter(Boolean).join(' · '));
+}
+const cmds = { configurar, proyectos, metricas, ayuda, help: ayuda, panel, siguiente: control, ejecutar: control, pausar: control, reanudar: control, entregar: control, estado, doctor, sensores, registro, eventos, aprobar, consumo, reglas, puntos, deshacer, workspace, worktree, perfil, apagar, encender, excepcion, 'excepción': excepcion, 'linea-base': lineaBase, trabajo, credencial, credenciales: credencial, hooks: () => { const rows = clientes(); imprimirClientes(rows); if (rows.some(r => r.falla)) process.exitCode = 1; } };
 if (!cmds[cmd]) { console.error('Comandos: estado | doctor | hooks | sensores | linea-base | trabajo | credencial | registro | eventos | consumo | reglas | workspace | perfil | puntos | deshacer | aprobar | excepcion | apagar | encender'); process.exit(1); }
 Promise.resolve(cmds[cmd]()).catch(e => { console.error(e.message); process.exit(1); });

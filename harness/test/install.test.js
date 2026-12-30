@@ -21,6 +21,9 @@ fs.writeFileSync(path.join(HOME, '.gemini/settings.json'), JSON.stringify({ them
 test('instala el harness en las 6 herramientas', () => {
   const r = install('--targets=all', '--no-deps', '--no-mcp');
   assert.strictEqual(r.status, 0, r.stderr + r.stdout);
+  for (const file of ['dashboard/index.html', 'dashboard/ui.css', 'dashboard/ui.js', 'panel.js', 'execution-engine.js', 'quality.js', 'intent.js', 'delivery.js', 'terminal.js', 'forge.js', 'recovery.js']) {
+    assert.ok(fs.existsSync(path.join(HOME,'.sdd-orquestador','harness','src',file)),file);
+  }
   const claude = read('.claude/settings.json');
   assert.strictEqual(ours(claude.hooks.PreToolUse), 1);
   assert.ok(claude.hooks.PreToolUse.some(g => JSON.stringify(g).includes('hook-del-usuario')), 'respeta los hooks del usuario');

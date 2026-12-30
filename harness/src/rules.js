@@ -135,6 +135,6 @@ const OWN_SCRIPTS = ['sdd-harness.js', 'sdd-state.js', 'sdd-status.js', 'sdd-mem
 // Subcomandos de sdd-harness que decide solo el usuario: ningún permiso nativo los preaprueba (y el harness los bloquea
 // si los intenta el agente). Lo que cambia el proyecto con una bandera (deshacer --confirmar, perfil … --confirmar,
 // workspace --aplicar, worktree) lo confirma el propio harness en todos los clientes.
-const HARNESS_USER_ONLY = ['aprobar', 'directo', 'liberar', 'excepcion', 'excepción', 'apagar', 'encender', 'trabajo aceptar', 'trabajo descartar'];
+const HARNESS_USER_ONLY = ['configurar', 'ejecutar', 'entregar', 'pausar', 'reanudar', 'aprobar', 'directo', 'liberar', 'excepcion', 'excepción', 'apagar', 'encender', 'trabajo aceptar', 'trabajo descartar'];
 
 module.exports = { GIT_READ, GIT_LOCAL, GIT_COMMIT, GIT_WRITE, GIT_PATCH, GIT_DELETE, GIT_DELETE_OPTIONAL, GIT_SAFE_VARIANTS, COMMIT_TOOLS, RELEASE_TOOLS, MCP_READ, MCP_MANAGE, FORGE_READ, FORGE_WRITE, INFRA_ASK, DB_DESTRUCTIVE, DELETE_ASK, DELETE_CODE, DEPS_ASK, SAFE_COMMANDS, DANGEROUS, SECRET_FILES, SECRET_EXCEPTIONS, OWN_SCRIPTS, HARNESS_USER_ONLY };

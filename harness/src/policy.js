@@ -141,6 +141,7 @@ const ownScript = tokens => {
 const approvesGate = tokens => {
   const script = String(tokens[1] || '');
   const sub = String(tokens[2] || '').toLowerCase();
+  if (/(?:sdd-harness|sdd)\.js$/i.test(script) && tokens.slice(2).some(t => /^(configurar|ejecutar|entregar|pausar|reanudar)$/i.test(t))) return true;
   if (/sdd-harness\.js$/i.test(script)) return /^(aprobar|directo|liberar|excepcion|excepción|apagar|encender)$/.test(sub) || (sub === 'trabajo' && /^(aceptar|descartar)$/i.test(String(tokens[3] || '')));
   return /sdd-state\.js$/i.test(script) && tokens.some(t => /^--(approve|accept-exception)$/i.test(String(t)));
 };

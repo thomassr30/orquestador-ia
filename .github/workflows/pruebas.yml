@@ -19,3 +19,12 @@ jobs:
       - run: npm test
       # El ejemplo de evaluación con modelos solo se valida (nunca se ejecuta en CI: consume tokens)
       - run: node bin/sdd-eval.js evals/ejemplo.tareas.json --validar
+  panel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright@1.64.1 axe-core@4.14.1
+      - run: npm run test:panel

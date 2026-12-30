@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trabajo · Orquestador SDD</title>
+<link rel="stylesheet" href="ui.css"><script src="ui.js" defer></script>
+</head>
+<body>
+<header><div><strong><span aria-hidden="true">◩</span> Orquestador</strong><span id="project"></span><a id="preview" hidden target="_blank" rel="noopener noreferrer">Ver aplicación ↗</a><button hidden id="pause">Pausar</button></div></header>
+<main>
+<p id="error" role="alert"></p>
+<section class="hero">
+<div class="label" id="status" role="status">Conectando…</div>
+<h1 id="goal">Progreso del desarrollo</h1>
+<div class="counter"><span id="count"></span><strong id="percent"></strong></div>
+<progress aria-label="Tareas verificadas" max="100" value="0"></progress>
+</section>
+<div class="columns">
+<section><h2>Plan de trabajo</h2>
+<div class="filters" role="group" aria-label="Filtrar tareas">
+<button aria-pressed="true" data-view="all">Todas</button>
+<button aria-pressed="false" data-view="open">Pendientes</button>
+<button aria-pressed="false" data-view="blocked">Bloqueadas</button>
+</div>
+<ul id="tasks"></ul></section>
+<aside>
+<section class="next"><h2 id="action">Próximo paso</h2><p id="step"></p></section>
+<details id="pending" hidden><summary>Decisiones y evidencias</summary><ul id="missing"></ul></details>
+<section><h2>Últimos controles</h2><ul id="checks"></ul></section>
+<details><summary id="files"></summary><ul id="paths"></ul></details>
+</aside></div>
+<footer id="updated"></footer>
+</main></body></html>
