@@ -58,7 +58,7 @@ function cleanOutput(s) {
  * Ejecuta un comando en el shell del sistema (cmd en Windows, sh en macOS/Linux).
  * @returns {Promise<{code:number, output:string, ms:number, timedOut:boolean}>}
  */
-function runShell(command, { cwd, timeoutMs = 120000, env = {} } = {}) {
+function runShell(command, { cwd, timeoutMs = 120000, env = {}, input, idleMs = 0 } = {}) {
   return new Promise(resolve => {
     const started = Date.now();
     let done = false;
@@ -66,18 +66,25 @@ function runShell(command, { cwd, timeoutMs = 120000, env = {} } = {}) {
     let child;
     try {
       child = spawn(command, {
-        cwd, shell: true, windowsHide: true, detached: !IS_WIN, stdio: ['ignore', 'pipe', 'pipe'],
+        cwd, shell: true, windowsHide: true, detached: !IS_WIN, stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
         env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', npm_config_color: 'false', GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', ...env },
       });
     } catch (e) { finish({ code: -1, output: e.message, timedOut: false }); return; }
     if (child.pid) LIVE.add(child.pid);
+    if (child.stdin) {
+      child.stdin.on('error', () => {}); // puede cerrar antes de leer
+      child.stdin.end(input);
+    }
     const buf = new OutputBuffer();
-    child.stdout.on('data', d => buf.push(d));
-    child.stderr.on('data', d => buf.push(d));
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
-    child.on('error', e => { clearTimeout(timer); LIVE.delete(child.pid); finish({ code: -1, output: `${buf.text()}\n${e.message}`, timedOut }); });
-    child.on('close', code => { clearTimeout(timer); LIVE.delete(child.pid); finish({ code: code ?? -1, output: cleanOutput(buf.text()), timedOut }); });
+    let timedOut = false, stalled = false;
+    const stop = () => { if (!timedOut) { timedOut = true; killTree(child.pid); } };
+    const timer = setTimeout(stop, timeoutMs);
+    const idle = idleMs > 0 && idleMs < timeoutMs ? setTimeout(() => { stalled=true; stop(); },idleMs) : null;
+    const receive = d => { buf.push(d); if (!timedOut && !done) idle?.refresh(); };
+    child.stdout.on('data',receive);
+    child.stderr.on('data',receive);
+    child.on('error', e => { clearTimeout(idle); clearTimeout(timer); LIVE.delete(child.pid); finish({ code: -1, output: `${buf.text()}\n${e.message}`, timedOut }); });
+    child.on('close', code => { clearTimeout(idle); clearTimeout(timer); LIVE.delete(child.pid); finish({ code: code ?? -1, output: cleanOutput(buf.text()), timedOut, stalled }); });
   });
 }
 

@@ -72,7 +72,11 @@
     "maxTokensSesion": null
   },
   "_trabajo": "Modelo de trabajo verificable (sdd-harness.js trabajo): una tarea que repite el mismo resultado fallido maxIntentosSinProgreso veces seguidas queda bloqueada «sin progreso». aceptarEnChat: un «acepto» del usuario en el chat acepta el trabajo cuando solo faltan criterios manuales (false = solo desde la terminal con «trabajo aceptar»).",
+  "autonomia": "autonomo",
   "trabajo": {
+    "maxPasos": 25,
+    "segundosPorPaso": 600,
+    "segundos": 1800,
     "maxIntentosSinProgreso": 3,
     "aceptarEnChat": true
   },

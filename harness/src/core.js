@@ -9,6 +9,7 @@ const { Policy, mayWrite } = require('./policy');
 const { loadConfig, rulesFor } = require('./config');
 const S = require('./state');
 const gate = require('./gate');
+const Engine = require('./execution-engine');
 const { runSensors, summarize, quickCheck } = require('./sensors');
 const memory = require('./memory');
 const { findSecret } = require('./secrets');
@@ -150,6 +151,7 @@ function onSession(ev) {
     notes = diagnosticNotes(s, cfg);
   });
   const parts = [contextFor(ev, st, ev.source, ws), ...notes.map(tag)];
+  if (st.pausa) parts.push(tag('Esta sesión está en pausa. Espera la reanudación del usuario.'));
   if (cfg.apagado) parts.push(tag(avisoApagado(cfg)));
   if (st.gate.estado === 'requerido'|| st.gate.estado === 'pendiente') parts.push(tag('Hay un pedido de cambio con el plan sin aprobar: no edites código hasta que el usuario lo apruebe.'));
   if (st.sensores && st.sensores.estado && !verificado(st.sensores.estado)) parts.push(tag(`Verificación pendiente de los cambios de esta sesión: ${ETIQUETA[st.sensores.estado]} — ${st.sensores.motivo || V.pendingControls(st.sensores).join(', ')}. No los des por terminados hasta resolverlo (o hasta que el usuario autorice una excepción).`));
@@ -216,6 +218,11 @@ function onPrompt(ev) {
   let mems = [];
   let st = null;
   const snap = S.readState(ev.root, ev.sessionId).huellas ? null : snapshot(ev, ws);
+  let scope = '';
+  try {
+    const current = T.load(ev.root,{sesion:ev.sessionId});
+    if (!current.ajeno) scope = require('./intent').scopeOf(current.trabajo);
+  } catch { /* sin contexto adicional, mantener el criterio conservador */ }
   let approvedNow = false;
   let granted = [];
   // Aceptación funcional en el chat: la decide este hook con el texto del usuario (el agente no puede escribirlo),
@@ -234,7 +241,7 @@ function onPrompt(ev) {
       s.memoriasCargadas = [...(s.memoriasCargadas || []), ...mems.map(p => p.ruta)].slice(-12);
     }
     const prevIds = new Set(s.aprobaciones.aprobadas.map(a => a.id));
-    notes.push(...gate.onPrompt(s, ev.prompt, cfg, { aceptacion: aceptaEnChat }));
+    notes.push(...gate.onPrompt(s, ev.prompt, cfg, { aceptacion: aceptaEnChat, scope }));
     granted = s.aprobaciones.aprobadas.filter(a => !prevIds.has(a.id));
     if (backup && gate.approveFromTranscript(s, cfg)) notes.push('Plan aprobado por el usuario: puedes implementar. Los sensores revisarán el código al terminar.');
     // Excepciones de controles que el usuario autorizó en el chat: se aplican a la verificación de esa misma huella
@@ -287,6 +294,16 @@ function onPrompt(ev) {
   const parts = [];
   if (compacted && ev.reinjectOnPrompt) parts.push(contextFor(ev, st, 'compact', ws));
   parts.push(...mems.map(p => memory.projectMemoryBlock(p.ruta, p.nombre)));
+  if (cfg.autonomia === 'asistente') notes.push('Modo asistente. Limítate a la solicitud actual. Conserva los permisos, el plan y los controles.');
+  if (cfg.autonomia === 'guiado') notes.push('Modo guiado. Explica las decisiones importantes de cada etapa y respeta las aprobaciones ya dadas.');
+  if (estado === 'aprobado' && !st.pausa && !cfg.apagado && st.sdd !== 'off') {
+    try {
+      const work = T.status(ev.root, { sesion: ev.sessionId });
+      const step = !work?.trabajo?.ejecutor && !st.aprobaciones.pendientes.length && !budget.exhausted(st) &&
+        Engine.instruction(Engine.progress(work));
+      if (step && ['autonomo', 'entrega'].includes(cfg.autonomia)) notes.push(step);
+    } catch (e) { notes.push('No se pudo leer el trabajo: ' + e.message); }
+  }
   parts.push(...notes.map(tag));
   if (notes.length) logEv(ev, { evento: 'prompt', decision: 'gate', detalle: notes[0].slice(0, 80) });
   return { context: parts.filter(Boolean).join('\n') || null };
@@ -328,6 +345,7 @@ function onPre(ev) {
     }
   }
   // Presupuesto agotado (estado explícito): se frenan escrituras y sub-agentes; leer y explicar sigue libre
+  if (st.pausa && ['edit', 'shell', 'agent', 'mcp'].includes(t.kind)) return deny('Trabajo en pausa. Espera a que el usuario lo reanude.');
   const spent = budget.exhausted(st);
   if (spent && (t.kind === 'agent' || t.kind === 'edit' || (t.kind === 'shell' && mayWrite(t.command || '')))) {
     logEv(ev, { evento: 'presupuesto', decision: 'deny', presupuesto: spent });
@@ -665,6 +683,7 @@ async function onStop(ev) {
     return { block: tag(`Tu respuesta trae una línea de atribución («${attribution}»). El usuario no la quiere en sus commits: vuelve a escribir el mensaje de commit sin ninguna línea de atribución (Co-Authored-By, Generated with…, Claude-Session, Made-with…).`) };
   }
   const asks = gate.asksUser(last);
+  if (st.pausa) return { notice: 'Trabajo en pausa.' };
   const notes = [];
   // Sub-agentes en segundo plano siguen trabajando: el agente principal solo cedió el turno mientras los espera.
   // Verificar ahora mediría un trabajo a medias y, mientras corren los sensores (minutos), el cliente no puede
@@ -694,11 +713,20 @@ async function onStop(ev) {
   if (!result.block && !esperando && !ev.aborted && !ev.stopActive && !asks && !cfg.apagado) {
     let s = null;
     try { s = T.status(ev.root, { sesion: ev.sessionId }); } catch { s = null; }
-    const sig = s && !s.problema && !s.ajeno && s.trabajo && s.trabajo.congelado && !['tecnicamente_completo', 'aceptado', 'cerrado'].includes(s.estado) ? shortHash(JSON.stringify(s.faltan)) : null;
-    if (notes.length || (sig && CLAIMS_DONE.test(last) && st.avisoIncompleto !== sig)) {
+    const sig = s?.trabajo?.congelado && !s.ajeno && s.estado !== 'cerrado' && s.faltan.length
+      ? shortHash(JSON.stringify([s.trabajo.id, s.faltan])) : null;
+    const p = Engine.progress(s);
+    const more = sig && p?.siguiente && ['autonomo', 'entrega'].includes(cfg.autonomia) &&
+      st.gate.estado === 'aprobado' && st.sdd !== 'off' && !st.aprobaciones.pendientes.length &&
+      !budget.exhausted(st) && !budget.timeStatus(st, cfg).agotado && !s.trabajo.ejecutor;
+    if (more && st.avisoIncompleto !== sig && !CLAIMS_DONE.test(last)) {
+      S.updateState(ev.root, ev.sessionId, x => { x.avisoIncompleto = sig; });
+      result.block = tag(Engine.instruction(p));
+      logEv(ev, { evento: 'autonomia', decision: 'continuar', detalle: p.siguiente.id });
+    } else if (notes.length || (sig && CLAIMS_DONE.test(last) && st.avisoIncompleto !== sig)) {
       // Una vez por situación: el agente ve qué falta según el estado verificable y lo explica al usuario
       S.updateState(ev.root, ev.sessionId, x => { x.avisoIncompleto = sig; });
-      result.block = tag(`${notes.length ? `${notes.join(' ')} ` : ''}${sig ? `Según el estado verificable, el trabajo NO está terminado:\n${s.faltan.slice(0, 10).map(f => `- ${f}`).join('\n')}\nNo lo des por terminado: verifica las tareas con «trabajo verificar <tarea>» o explica al usuario qué falta y por qué.` : 'Explícale al usuario la situación y pregúntale cómo seguir.'}`);
+      result.block = tag(`${notes.length ? `${notes.join(' ')} ` : ''}${sig ? `Según el estado verificable, el trabajo NO está terminado:\n${s.faltan.slice(0, 10).map(f => `- ${f}`).join('\n')}\nNo lo des por terminado: ${more ? Engine.instruction(p) : 'Verifica las tareas o explica el bloqueo concreto.'}` : 'Explícale al usuario la situación y pregúntale cómo seguir.'}`);
     }
   }
   // Consumo de tokens de la sesión (si la herramienta entrega el transcript): solo números, para `sdd-harness consumo`

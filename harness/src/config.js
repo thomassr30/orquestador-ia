@@ -29,7 +29,8 @@ const DEFAULTS = {
   presupuesto: { modo: 'ahorro', maxSubagentes: 3, maxMinutosPorPedido: null, maxTokensSesion: null },
   // maxIntentosSinProgreso: intentos seguidos con el mismo resultado que dejan una tarea bloqueada.
   // aceptarEnChat: un «acepto» del usuario en el chat acepta el trabajo cuando solo faltan criterios manuales.
-  trabajo: { maxIntentosSinProgreso: 3, aceptarEnChat: true },
+  autonomia: 'autonomo',
+  trabajo: { segundosPorPaso: 600, maxPasos: 25, segundos: 1800, maxIntentosSinProgreso: 3, aceptarEnChat: true },
   reglas: [], // reglas propias: [{ nombre, archivos, prohibido (regex) | noImportar | nombreArchivo | maxLineas, mensaje, excepto }]
   deshacer: { activo: true, maxPuntos: 30, excluir: [] }, // puntos de restauración antes de cada turno que modifica archivos
   seguridad: { contenidoExterno: true, secretosEnCodigo: true }, // envío de datos tras leer contenido externo · secretos en ediciones
@@ -89,6 +90,7 @@ function loadConfig(root, projectDir) {
   // abajo (apagado, gate, problemas…) contaminaría la configuración de los demás proyectos del mismo proceso.
   const cfg = layers.reduce((acc, l) => merge(acc, l), structuredClone(DEFAULTS));
   cfg.problemas = read.map(r => r.problema).filter(Boolean);
+  if (!['asistente', 'guiado', 'autonomo', 'entrega'].includes(cfg.autonomia)) cfg.autonomia = 'guiado';
   if (!['normal', 'estricto'].includes(cfg.modo)) cfg.modo = 'normal';
   if (!Array.isArray(cfg.sensores.obligatorios)) cfg.sensores.obligatorios = [];
   const lists = k => layers.flatMap(l => (l && l.permisos && l.permisos[k]) || []);
