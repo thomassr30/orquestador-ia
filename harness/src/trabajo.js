@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const S = require('./state');
+const quality = require('./quality');
 const { canonical } = require('./aprobaciones');
 const { fingerprint } = require('./verificacion');
 const { runSensors, CODE_EXT } = require('./sensors');
@@ -219,6 +220,14 @@ function normalizePlan(p, { root = null, sinBase = '' } = {}) {
     for (const r of rs) if (!reqIds.has(r)) errores.push(`${id}: el requisito ${r} no existe`);
     return { id, titulo: redact(String(x.titulo || '')).slice(0, 200), requisitos: rs, depende: (Array.isArray(x.depende) ? x.depende : []).map(String), archivos: (Array.isArray(x.archivos) ? x.archivos : []).map(f => String(f).replace(/\\/g, '/')), responsable: x.responsable ? String(x.responsable) : null };
   });
+  // Evidencia reproducible por tarea visual, congelada junto con el plan.
+  for (const [i, x] of tareas.entries()) {
+    if (!tasks[i].ui && !x.archivos.some(quality.isUI)) continue;
+    const id = 'UI-' + x.id;
+    x.requisitos.push(id);
+    requisitos.push({ id, texto: 'Calidad de interfaz · ' + x.titulo,
+      criterios: quality.controls.map(control => ({ id: id + '-' + control, texto: control, control })) });
+  }
   const taskIds = new Set(tareas.map(t => t.id));
   for (const t of tareas) for (const d of t.depende) if (!taskIds.has(d)) errores.push(`${t.id}: depende de ${d}, que no existe`);
   for (const r of requisitos) if (!tareas.some(t => t.requisitos.includes(r.id))) errores.push(`${r.id}: ninguna tarea lo cubre`);
@@ -242,6 +251,8 @@ function normalizePlan(p, { root = null, sinBase = '' } = {}) {
     }
   }
   const dup = list => list.find((x, i) => list.indexOf(x) !== i);
+  const ids = requisitos.flatMap(r => r.criterios.map(c => c.id));
+  if (dup(ids)) errores.push('id de criterio repetido: ' + dup(ids));
   if (dup(requisitos.map(r => r.id))) errores.push(`id de requisito repetido: ${dup(requisitos.map(r => r.id))}`);
   if (dup(tareas.map(t => t.id))) errores.push(`id de tarea repetido: ${dup(tareas.map(t => t.id))}`);
   return { plan: { objetivo: redact(String(p.objetivo || '')).slice(0, 400), alcance: redact(String(p.alcance || '')).slice(0, 600), requisitos, tareas, ...(nota ? { nota } : {}) }, errores };
@@ -277,10 +288,13 @@ function freeze(root, { sesion, via = 'chat', trabajo: tid } = {}) {
   if (!trabajo || ajeno || trabajo.estado === 'cerrado' || (trabajo.congelado && !trabajo.propuesta)) return null;
   return update(root, t => {
     if (t.propuesta) {
-      const prev = new Map(t.tareas.map(x => [x.id, x]));
+      // Cambiar criterios deja obsoletas las evidencias y la aceptación del plan anterior.
+      t.evidencias = [];
+      delete t.aceptado;
+      t.estado = 'en_curso';
       const p = t.propuesta;
       Object.assign(t, { objetivo: p.objetivo, alcance: p.alcance, requisitos: p.requisitos,
-        tareas: p.tareas.map(x => { const o = prev.get(x.id); return { ...x, estado: o ? o.estado : 'pendiente', motivo: o ? o.motivo : '', intentos: o ? o.intentos : [], evidencias: o ? o.evidencias : [] }; }) });
+        tareas: p.tareas.map(x => ({ ...x, estado: 'pendiente', motivo: '', intentos: [], evidencias: [] })) });
       delete t.propuesta;
     }
     t.congelado = { huella: planHash(t), en: now(), sesion, via };
@@ -293,7 +307,8 @@ function freeze(root, { sesion, via = 'chat', trabajo: tid } = {}) {
 // ---------- Evidencias y estado calculado ----------
 
 /** ¿La evidencia sigue valiendo para el contenido actual de sus archivos? */
-const vigente = (root, ev) => !!ev && fingerprint(root, ev.archivos || []) === ev.huella;
+const vigente = (root, ev) => !!ev && fingerprint(root, ev.archivos || []) === ev.huella &&
+  (!ev.dependencias || ev.dependencias.huella === fingerprint(root,ev.dependencias.archivos));
 
 /**
  * Evidencias que aprobaron la tarea (su última verificación). Las de fin de turno mientras estaba en curso son
@@ -311,7 +326,7 @@ function aprobadaCon(t, x) {
 function criterion(root, t, req, c) {
   if (c.manual) return { ok: !!t.aceptado, manual: true, motivo: t.aceptado ? 'aceptado por el usuario' : 'requiere la aceptación del usuario' };
   const tasks = t.tareas.filter(x => x.requisitos.includes(req.id));
-  const evs = t.evidencias.filter(e => tasks.some(x => (x.evidencias || []).includes(e.id)) || e.origen === 'fin de turno').reverse();
+  const evs = t.evidencias.filter(e => tasks.some(x => (x.evidencias || []).includes(e.id))).reverse();
   const match = c.control
     ? evs.find(e => e.tipo === 'sensores' && (e.resumen || []).some(r => r.nombre === c.control && verificado(r.estado)))
     : evs.find(e => e.tipo === 'comando' && e.criterio === c.id && verificado(e.estado));
@@ -326,16 +341,27 @@ function status(root, sel = {}) {
   if (problema) return { problema };
   if (!t) return otros && otros.length ? { sinVinculo: true, otros: otros.map(o => ({ id: o.id, objetivo: o.trabajo ? o.trabajo.objetivo : `(${o.problema})`, sesiones: o.sesiones })) } : null;
   const tareas = t.tareas.map(x => {
-    const reverify = x.estado === 'verificada' && aprobadaCon(t, x).some(e => !vigente(root, e));
+    const evidence = aprobadaCon(t, x);
+    const reverify = x.estado === 'verificada' && (!evidence.length || evidence.some(e => !vigente(root, e)));
     return { ...x, estado: reverify ? 'por_reverificar' : x.estado, motivo: reverify ? 'sus archivos cambiaron después de verificarla' : x.motivo };
   });
+  // Invalidación transitiva aunque las tareas se hayan declarado fuera de orden.
+  const changed = new Set(tareas.filter(x => x.estado !== 'verificada').map(x => x.id));
+  for (let size = -1; changed.size !== size;) {
+    size = changed.size;
+    for (const x of tareas) if (x.estado === 'verificada' && x.depende.some(d => changed.has(d))) {
+      x.estado = 'por_reverificar';
+      x.motivo = 'una dependencia necesita verificación';
+      changed.add(x.id);
+    }
+  }
   const requisitos = t.requisitos.map(r => {
     const crits = r.criterios.map(c => ({ ...c, ...criterion(root, t, r, c) }));
     return { ...r, criterios: crits, tecnico: crits.filter(c => !c.manual).every(c => c.ok), completo: crits.every(c => c.ok) };
   });
   const preguntas = t.preguntas || [];
   const abiertas = preguntas.filter(q => q.estado === 'abierta');
-  const tecnico = !!t.congelado && !abiertas.length && requisitos.every(r => r.tecnico) && tareas.every(x => x.estado === 'verificada');
+  const tecnico = !!t.congelado && !t.propuesta && !abiertas.length && requisitos.every(r => r.tecnico) && tareas.every(x => x.estado === 'verificada');
   const estado = t.estado === 'cerrado' || t.estado === 'aceptado' ? t.estado : !t.congelado ? 'borrador' : tareas.some(x => x.estado === 'bloqueada') ? 'bloqueado' : tecnico ? 'tecnicamente_completo' : 'en_curso';
   const faltan = [];
   if (!t.congelado) faltan.push('el plan no está aprobado por el usuario');
@@ -383,7 +409,10 @@ function startTask(root, id, { responsable = null, tomar = false, ...sel } = {})
   return update(root, t => {
     requireFrozen(t);
     const x = taskOf(t, id);
-    const pend = x.depende.filter(d => taskOf(t, d).estado !== 'verificada');
+    if (t.estado === 'cerrado' || t.propuesta) throw Error('Trabajo cerrado o con un plan pendiente de aprobación.');
+    if (openQuestions(t).some(q => q.tarea === id)) throw Error('Responde la pregunta pendiente de ' + id);
+    const current = x.depende.length && status(root,sel);
+    const pend = x.depende.filter(d => current.tareas.find(y => y.id === d)?.estado !== 'verificada');
     if (pend.length) throw new Error(`${id} depende de ${pend.join(', ')}, que aún no están verificadas`);
     if (x.estado === 'en_curso' && x.responsable && responsable && x.responsable !== responsable && !tomar) throw new Error(`${id} ya la trabaja «${x.responsable}» (usa --tomar si de verdad corresponde)`);
     x.estado = 'en_curso'; x.motivo = ''; x.iniciada = x.iniciada || now(); if (responsable) x.responsable = responsable;
@@ -402,7 +431,7 @@ function addAttempt(x, resultado, firma, limit) {
   const last = x.intentos.slice(-limit);
   if (last.length === limit && last.every(i => !verificado(i.resultado) && i.firma && i.firma === last[0].firma)) {
     x.estado = 'bloqueada';
-    x.motivo = `sin progreso: ${limit} intentos seguidos con el mismo resultado (${ETIQUETA[last[0].resultado] || last[0].resultado}). Detente y consulta al usuario`;
+    x.motivo = `sin progreso: ${limit} intentos seguidos con el mismo resultado (${ETIQUETA[last[0].resultado] || last[0].resultado}). Aísla esta tarea y continúa con las independientes`;
     return true;
   }
   return false;
@@ -419,9 +448,17 @@ async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [
   if (ajeno) throw new Error(`el trabajo ${t0.id} es de otra conversación: vincúlalo con «trabajo usar ${t0.id}» antes de verificar`);
   requireFrozen(t0);
   const x0 = taskOf(t0, id);
-  const pend = x0.depende.filter(d => taskOf(t0, d).estado !== 'verificada');
+  if (t0.estado === 'cerrado' || t0.propuesta) throw Error('Trabajo cerrado o con un plan pendiente de aprobación.');
+  const current = x0.depende.length && status(root,sel);
+  const pend = x0.depende.filter(d => current.tareas.find(y => y.id === d)?.estado !== 'verificada');
   if (pend.length) throw new Error(`${id} depende de ${pend.join(', ')}, que aún no están verificadas`);
   const archivos = [...new Set((x0.archivos.length ? x0.archivos : cambios).filter(f => !/(^|\/)\.sdd\//.test(f)))];
+  // Guardar también la versión de las dependencias. Reverificar la base no
+  // hace vigente por sí sola una integración probada contra su versión anterior.
+  const deps = new Set(x0.depende);
+  for (const dep of deps) for (const d of taskOf(t0,dep).depende) deps.add(d);
+  const paths = [...new Set([...deps].flatMap(d => taskOf(t0,d).archivos))];
+  const dependencias = paths.length ? { archivos: paths, huella: fingerprint(root, paths) } : null;
   const crits = t0.requisitos.filter(r => x0.requisitos.includes(r.id)).flatMap(r => r.criterios);
   const controls = [...new Set(crits.filter(c => c.control).map(c => c.control))];
   const huella = fingerprint(root, archivos);
@@ -430,12 +467,14 @@ async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [
   if (!archivos.length) controles.push({ nombre: 'archivos', estado: 'no_verificado', obligatorio: true, motivo: 'la tarea no declara archivos y no hay cambios en la sesión' });
   else {
     const code = archivos.filter(f => CODE_EXT.test(f) && fs.existsSync(path.resolve(root, f)));
-    const sc = { ...cfg.sensores, alTerminar: [...new Set([...cfg.sensores.alTerminar, ...controls])], obligatorios: [...new Set([...(cfg.sensores.obligatorios || []), ...controls])] };
-    const run = code.length ? await runSensors(root, code, { ...cfg, sensores: sc }) : { ran: false, results: [] };
+    const comandos = quality.commands(root, cfg.sensores.comandos, controls);
+    const sc = { ...cfg.sensores, comandos, alTerminar: [...new Set([...cfg.sensores.alTerminar, ...controls])], obligatorios: [...new Set([...(cfg.sensores.obligatorios || []), ...controls])] };
+    const ui = x0.requisitos.includes('UI-' + x0.id);
+    const run = code.length || ui ? await runSensors(root, code.length ? code : archivos, { ...cfg, sensores: sc }) : { ran: false, results: [] };
     const found = new Set(run.results.map(r => r.nombre));
     // En una tarea sin código los controles de código no la bloquean: los cubren las tareas con código del mismo
     // requisito, y el estado del requisito sigue exigiendo esa evidencia.
-    for (const c of controls) if (!found.has(c)) controles.push({ nombre: c, estado: 'no_verificado', obligatorio: code.length > 0, motivo: code.length ? `no hay un comando para «${c}» en este proyecto (configura sensores.comandos.${c})` : 'la tarea no tiene archivos de código: lo cubren las tareas con código del requisito' });
+    for (const c of controls) if (!found.has(c)) controles.push({ nombre: c, estado: 'no_verificado', obligatorio: code.length > 0 || ui, motivo: code.length || ui ? `no hay un comando para «${c}» en este proyecto (configura sensores.comandos.${c})` : 'la tarea no tiene archivos de código: lo cubren las tareas con código del requisito' });
     controles.push(...run.results.map(r => ({ nombre: r.nombre, modulo: r.modulo, estado: r.estado, obligatorio: r.obligatorio, motivo: r.motivo, firma: r.firma })));
     if (run.results.length) evs.push({ tipo: 'sensores', estado: combinar(run.results, { excepciones, huella }).estado, resumen: run.results.map(r => ({ nombre: r.nombre, modulo: r.modulo, estado: r.estado })) });
     // Tarea sin código (documentación, textos de skills): no hay sensores que correr. Sin esto combinar([]) daba
@@ -443,7 +482,7 @@ async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [
     // declarados y que los criterios manuales estén aceptados por el usuario.
     // También con código cuyos sensores no produjeron nada (un .json cuenta como código y ningún control lo revisa):
     // sin esto la tarea quedaba con cero controles y «no verificado» para siempre, aunque el usuario aceptara.
-    if (!code.length || !run.results.length) {
+    if (!code.length || !run.results.length || code.length !== archivos.length) {
       const faltan = archivos.filter(f => !fs.existsSync(path.resolve(root, f)));
       const estado = faltan.length ? 'fallido' : 'aprobado';
       controles.push({ nombre: 'archivos', estado, obligatorio: true, motivo: faltan.length ? `no existen: ${faltan.join(', ')}` : '', firma: faltan.length ? shortHash(faltan.sort().join('|')) : undefined });
@@ -466,13 +505,18 @@ async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [
   const limit = Number((cfg.trabajo || {}).maxIntentosSinProgreso) || 3;
   return update(root, t => {
     const x = taskOf(t, id);
-    const ids = evs.map(e => { const ev = { id: `EV-${newId()}`, ...e, huella, archivos, en: now(), sesion, origen: `trabajo verificar ${id}` }; t.evidencias.push(ev); return ev.id; });
+    if (t.estado === 'cerrado' || t.propuesta || t.congelado.huella !== t0.congelado.huella || !vigente(root, { archivos, huella, dependencias })) throw Error('El plan o los archivos cambiaron durante la verificación. Vuelve a verificar.');
+    delete x.verificarPendiente;
+    x.diagnostico = redact(controles.filter(c => !verificado(c.estado)).map(c => c.nombre + ' ' + (c.motivo || c.estado)).join(' · ')).slice(0, 500);
+    const ids = evs.map(e => { const ev = { id: `EV-${newId()}`, ...e, huella, archivos, dependencias, en: now(), sesion, origen: `trabajo verificar ${id}` }; t.evidencias.push(ev); return ev.id; });
     t.evidencias = t.evidencias.slice(-300);
     x.evidencias = [...(x.evidencias || []), ...ids].slice(-30);
     let sinProgreso = false;
+    x.esperaAceptacion = controles.some(c => c.nombre.startsWith('aceptación ') && c.motivo === 'requiere la aceptación del usuario') &&
+      controles.every(c => verificado(c.estado) || c.motivo === 'requiere la aceptación del usuario' || (!c.obligatorio && c.estado === 'no_verificado'));
     if (verificado(res.estado)) { x.estado = 'verificada'; x.verificadaCon = ids; x.motivo = res.estado === 'excepcion' ? res.motivo : ''; x.intentos = [...(x.intentos || []), { n: (x.intentos || []).length + 1, en: now(), resultado: res.estado }].slice(-20); } else {
       if (x.estado !== 'bloqueada') x.estado = 'en_curso';
-      sinProgreso = addAttempt(x, res.estado, firma, limit);
+      if (!x.esperaAceptacion) sinProgreso = addAttempt(x, res.estado, firma, limit);
     }
     return { trabajo: t, tarea: x, resultado: res, controles, evidencias: ids, sinProgreso };
   }, sel);
@@ -492,11 +536,13 @@ function recordRun(root, { sesion, sensores, archivos, cfg, trabajo: tid }) {
   update(root, t => {
     const ev = { id: `EV-${newId()}`, tipo: 'sensores', estado: sensores.estado, resumen: (sensores.resumen || []).map(r => ({ nombre: r.nombre, modulo: r.modulo, estado: r.estado })), huella: fingerprint(root, archivos), archivos, en: now(), sesion, origen: 'fin de turno' };
     t.evidencias = [...t.evidencias, ev].slice(-300);
+    const owners = t.tareas.filter(y => y.estado === 'en_curso' && y.archivos.some(f => archivos.includes(f)));
     const firma = verificado(sensores.estado) ? null : shortHash((sensores.resumen || []).filter(r => !verificado(r.estado)).map(r => `${r.nombre}:${r.estado}:${r.firma || r.motivo}`).sort().join('|'));
     for (const x of t.tareas) {
-      if (x.estado === 'en_curso') {
+      if (x.estado === 'en_curso' && x.archivos.some(f => archivos.includes(f))) {
         x.evidencias = [...(x.evidencias || []), ev.id].slice(-30);
-        if (addAttempt(x, sensores.estado, firma, limit)) notes.push(`${x.id} quedó BLOQUEADA: ${x.motivo}.`);
+        // Una suite global no atribuye su error a tareas independientes.
+        if (owners.length === 1 && archivos.every(f => x.archivos.includes(f)) && addAttempt(x, sensores.estado, firma, limit)) notes.push(`${x.id} quedó BLOQUEADA: ${x.motivo}.`);
       } else if (x.estado === 'verificada') {
         if (aprobadaCon(t, x).some(e => !vigente(root, e))) { x.estado = 'por_reverificar'; x.motivo = 'sus archivos cambiaron después de verificarla'; notes.push(`${x.id} vuelve a «por reverificar»: sus archivos cambiaron.`); }
       }
@@ -620,4 +666,46 @@ function addDecision(root, texto, motivo, sel = {}) {  if (!String(texto || '').
   return update(root, t => { if (!t) throw new Error('no hay un trabajo registrado'); t.decisiones = [...(t.decisiones || []), { en: now(), texto: redact(String(texto)).slice(0, 300), motivo: redact(String(motivo)).slice(0, 300) }].slice(-50); return { trabajo: t }; }, sel);
 }
 
-module.exports = { load, list, use, status, summary, normalizePlan, setPlan, freeze, startTask, blockTask, verifyTask, recordRun, accept, acceptableInChat, close, addDecision, addQuestion, answerQuestion, dropQuestion, openQuestions, planHash, ETAREA, ETRABAJO, EPREGUNTA };
+function claim(root, sel) {
+  return update(root, t => {
+    requireFrozen(t);
+    if (t.ejecutor) {
+      try { process.kill(t.ejecutor.pid, 0); throw Error('Ya hay un ejecutor activo.'); }
+      catch (e) { if (e.code !== 'ESRCH') throw e; }
+    }
+    t.ejecutor = { pid: process.pid, token: newId() };
+    return t.ejecutor.token;
+  }, sel);
+}
+function release(root, token, sel) {
+  update(root, t => { if (t.ejecutor?.token === token) delete t.ejecutor; }, sel);
+}
+function awaitVerification(root,id,token,sel) {
+  update(root,t => {
+    if (t.ejecutor?.token !== token || t.propuesta || t.estado === 'cerrado') throw Error('Cambió la ejecución.');
+    const x = taskOf(t,id);
+    if (x.estado === 'en_curso') x.verificarPendiente = true;
+  },sel);
+}
+function failedStep(root, id, reason, cfg, sel) {
+  update(root, t => {
+    const x = taskOf(t, id);
+    x.diagnostico = reason;
+    addAttempt(x, 'fallido', shortHash(reason), cfg.trabajo.maxIntentosSinProgreso || 3);
+  }, sel);
+}
+function reopenCI(root, sel, id, reason, hash) {
+  update(root, t => {
+    requireFrozen(t);
+    if (t.propuesta || t.ejecutor || t.estado === 'cerrado' || t.congelado.huella !== hash) throw Error('El trabajo cambió durante CI.');
+    const x = taskOf(t,id);
+    if (x.estado !== 'verificada') throw Error('CI requiere una tarea verificada.');
+    x.estado = 'en_curso';
+    x.diagnostico = redact(reason).slice(-500);
+    x.motivo = 'Fallo de integración';
+    x.intentos.push({ en:now(), n:x.intentos.length+1, resultado:'fallido', firma:shortHash(reason) });
+    delete t.aceptado;
+    t.estado = 'en_curso';
+  },sel);
+}
+module.exports = { reopenCI, awaitVerification, claim, release, failedStep, load, list, use, status, summary, normalizePlan, setPlan, freeze, startTask, blockTask, verifyTask, recordRun, accept, acceptableInChat, close, addDecision, addQuestion, answerQuestion, dropQuestion, openQuestions, planHash, ETAREA, ETRABAJO, EPREGUNTA };

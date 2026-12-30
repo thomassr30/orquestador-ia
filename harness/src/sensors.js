@@ -357,7 +357,7 @@ async function runSensors(root, changed, cfg) {
       if (!known) push(s, 'no_verificado', { motivo: `errores en archivos no modificados; ${sinBase}`, ms: r.ms, code: r.code, output: r.output });
       else if (!fresh.length) push(s, 'aprobado', { motivo: `sin errores nuevos respecto de la línea base (${String(base.lb.en).slice(0, 10)})`, ms: r.ms });
       else push(s, 'fallido', { motivo: `${fresh.length} error(es) nuevo(s) respecto de la línea base`, ms: r.ms, code: r.code, output: r.output, firma: failureSignature(r.output, s.cwd) });
-    } else if (r.code === 0 && s.nombre === 'tests') {
+    } else if (r.code === 0 && ['tests','visual','e2e','a11y'].includes(s.nombre)) {
       // Código 0 no basta: «--passWithNoTests» o una suite vacía también salen con 0 (A07).
       const n = testsRun(r.output);
       if (n === 0) push(s, 'no_verificado', { motivo: 'se ejecutaron 0 pruebas: ningún test cubre lo modificado', ms: r.ms, code: 0 });
