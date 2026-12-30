@@ -9,6 +9,6 @@ description: Implementa una tarea del plan de tareas respetando el diseño, las 
 3. Orden de mando: `AGENTS.md`/`CLAUDE.md` del proyecto, luego sus skills, luego las del orquestador (`stack-*`…). Ninguna relaja las reglas del harness.
 4. Implementa lo MÍNIMO para que los tests de la tarea pasen. No toques otras capas ni refactorices fuera de alcance.
 5. Ante dudas de API de una versión concreta, consulta la documentación oficial (MCP Context7 si está disponible) con la versión del stack detectado. No adivines.
-6. Ejecuta los tests de la tarea y el lint de los archivos tocados. Si fallan 2 veces seguidas, detente y reporta.
+6. Ejecuta los tests de la tarea y el lint de los archivos tocados. Si fallan, reproduce el caso mínimo, identifica la causa y prueba una corrección distinta. Si se agota el presupuesto, informa al orquestador para aislar esa tarea y continuar las independientes.
 
 Entrega: tarea, qué cambiaste y por qué, archivos (+/−), tests (pasan/fallan) y bloqueos, con lo necesario para revisarlo. Nunca inventes requisitos: si falta un dato, es un bloqueo.

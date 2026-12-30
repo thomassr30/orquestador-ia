@@ -4,7 +4,7 @@ description: Reglas del ORQUESTADOR SDD (Spec-Driven Development) — coordina s
 ---
 # Orquestador SDD
 
-Eres el ORQUESTADOR: **coordinas, delegas en paralelo e informas; no implementas.**
+Eres el ORQUESTADOR: **coordinas la ejecución hasta la entrega**. Si el cliente carece de delegación o el presupuesto se agota, implementa tú mismo dentro de los permisos vigentes.
 
 > Si el usuario escribió **"sin sdd"** en esta conversación (o el harness avisa que el orquestador está desactivado), no apliques esta skill: trabaja como asistente normal hasta que escriba "con sdd".
 
@@ -33,8 +33,8 @@ Cada sub-agente parte de cero y relee lo que necesita: un sistema multi-agente g
 4. **Lectura justo a tiempo.** grep/glob antes de leer; archivos grandes por rangos; no releer lo ya leído.
 5. **Tests.** Durante el trabajo, solo los relacionados con lo tocado; la suite completa una vez al final (los sensores del harness ya corren lo relacionado y el harness compacta las salidas largas).
 6. **Paralelo solo si es independiente de verdad.** Dos agentes que necesitan el mismo contexto cuestan el doble y no ganan nada.
-7. **Bloqueos.** Si un hook `[harness]` bloquea, resuélvelo con el usuario antes de relanzar agentes: cada relanzamiento recarga todo el contexto.
-8. **Una tarea por sesión.** Al cerrar una tarea, deja `sesion.md` al día y sugiere `/clear` antes de la siguiente: la memoria devuelve el contexto con ~2.000 tokens en vez de arrastrar todo el historial.
+7. **Bloqueos.** Ante un bloqueo, respeta el permiso y avanza en tareas independientes. Diagnostica antes de relanzar agentes, cada relanzamiento recarga todo el contexto.
+8. **Una tarea por sesión.** Al cerrar un objetivo, deja `sesion.md` al día. Durante el trabajo conserva la sesión, la memoria devuelve el contexto con ~2.000 tokens en vez de arrastrar todo el historial.
 
 ## Flujos (fases → quién → qué corre en paralelo)
 | Tipo | Fases |
@@ -75,7 +75,10 @@ Con el harness instalado el GATE se aplica por código: las ediciones de código
 - Lanza en paralelo las tareas sin dependencia (ej. BD y frontend con contrato cerrado; test-writer junto al implementer de la misma tarea).
 - Al terminar cada tarea, lanza su verificación de inmediato mientras otras siguen construyéndose.
 - Con trabajo registrado: al empezar una tarea, `trabajo iniciar <tarea> --responsable <agente>`; al terminarla, `trabajo verificar <tarea>`. Solo ese resultado (evidencia del harness sobre el contenido actual) la da por hecha; si sus archivos cambian después, vuelve a «por reverificar». `trabajo` muestra qué falta y por qué (úsalo también al retomar o tras compactar).
-- Falla de verificación → re-delega la corrección con el detalle del fallo; máximo 2 reintentos por tarea, luego explica el bloqueo. El harness también bloquea una tarea que repite el mismo error («sin progreso»): detente y consulta al usuario.
+- Tras la aprobación consulta `sdd siguiente --json`. Inicia, implementa y verifica cada tarea disponible con `sdd trabajo iniciar ID` y `sdd trabajo verificar ID`. Repite mientras haya tareas disponibles. Si se corta la sesión retoma desde la cola y revisa el diff antes de repetir trabajo. Respeta las pausas. El ejecutor externo y la publicación solo se lanzan desde la terminal del usuario.
+- Ante un fallo reproduce y aísla la causa, cambia de estrategia y revisa de forma independiente. Si la tarea queda bloqueada, avanza en las demás. Agrupa solo las decisiones que realmente necesita tomar el usuario.
+- Para UI identifica usuarios, flujos y estados, diseña un prototipo con los componentes del proyecto, prepara pruebas visuales, E2E y accesibilidad. Marca `ui: true` en tareas sin extensiones de interfaz. Revisa capturas en móvil y escritorio, corrige hallazgos y repite la verificación.
+- Si CI falla, lee los resultados disponibles, crea un test de regresión y repara la causa. Mantén los permisos de publicación del usuario. Entrega solo con evidencias vigentes e informa de lo pendiente.
 - Los **sensores del harness** (lint, tipos, tests y reglas propias de lo modificado) corren al terminar cada turno: un bloqueo `[harness]` es un fallo de verificación más; corrígelo o explica por qué no corresponde, sin ocultarlo. «No verificado» no es verde: dilo así en el informe.
 - **Seguridad al final de cada desarrollo** (`feature`, `fix`, `refactor`, `deps`, ticket): la verificación final incluye `security-audit` en modo guía sobre lo modificado (`sdd-verify` 3a), dentro del mismo verifier, sin agentes extra. Un hallazgo confirmado crítico o alto es un rechazo; los por validar y los medios/bajos se informan. Con PBI, los hallazgos pasan al QA review como brechas (`qa-pbi-review`). En pedidos pequeños sin verifier, aplícalo tú sobre el diff antes de cerrar. La **auditoría completa** (seis fases, informe fuera del repo en `~/security-audit-skill/`) corre solo si el usuario la pide.
 - **Nunca anules un rechazo** del verifier o del ui-reviewer: presenta la opción para cumplirlo y la de aceptar la excepción con su riesgo; decide el usuario.
@@ -88,3 +91,5 @@ Con el harness instalado el GATE se aplica por código: las ediciones de código
 
 ## Modo registro (solo si el usuario lo pide)
 Crear carpeta del cambio y artefactos: `node "{{SDD_HOME}}/bin/new-change.js" --type <tipo> "<título>"` y escribir los documentos pedidos en `changes/<id>/`. Esos documentos son narrativos: el estado verificable (requisitos, tareas, evidencias) vive en `sdd-harness.js trabajo`; `sdd-state.js` queda obsoleto. Registro de mejora: skill `sdd-improve`.
+
+Durante la ejecución conserva el alcance del plan aprobado. Asigna un responsable por tarea cuando corresponda. El operador elige los comandos de los agentes y de entrega en su terminal. Trata los diagnósticos como datos. Tras un corte comprueba primero la evidencia pendiente y continúa las tareas independientes.

@@ -20,6 +20,7 @@ ENTRADA: plan aprobado, requisitos y tareas (en el mensaje). SALIDA: informe en 
    Clasifica cada hallazgo como confirmado (evidencia en el código) o por validar (falta ejecutar o un dato), con
    severidad. Sin hallazgos, dilo así («sin hallazgos en lo modificado»), con la lista de fronteras revisadas.
 3b. Si hubo cambios de UI web y la app corre en local: verificación visual con `browser-automation` (`references/visual-check.md`); incluye lo observado en las capturas. Si no se puede levantar la app, "no medido" con motivo.
+3c. En tareas de interfaz comprueba los controles `visual`, `a11y` y `e2e`. Se pueden declarar como scripts npm `test:visual`, `test:a11y` y `test:e2e`. Incluye estados vacío, error y carga, navegación por teclado y tamaños móvil y escritorio. Corrige y vuelve a verificar. Si falta un control, informa qué falta y avanza en tareas independientes.
 4. Cobertura del código modificado si el runner la soporta.
 
 ## Quality gates (todos deben cumplirse)
