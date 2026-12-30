@@ -2,7 +2,7 @@
 
 **Un harness para tus agentes de IA de programación: controles por código (hooks), verificación de resultados, menos tokens y memoria por proyecto.**
 
-Funciona dentro de **Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI y OpenCode**, con tu suscripción de siempre. No es una app aparte: el harness son scripts locales de Node.js, sin servidores, red ni claves de API. Tu herramienta de IA sigue enviando el contexto a su proveedor como siempre.
+Funciona dentro de **Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI y OpenCode**, con tu suscripción de siempre. No es una app aparte: el harness son scripts locales de Node.js, sin servicios permanentes ni claves de API propias. El panel opcional usa un servidor local y las entregas remotas requieren conexión. Tu herramienta de IA sigue enviando el contexto a su proveedor como siempre.
 
 [![Pruebas](https://github.com/thomassr30/orquestador-ia/actions/workflows/pruebas.yml/badge.svg)](https://github.com/thomassr30/orquestador-ia/actions/workflows/pruebas.yml)
 [![Licencia MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
@@ -12,6 +12,12 @@ Funciona dentro de **Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI y Op
 Se instala **una vez** y queda activo en **todos tus proyectos**.
 
 ---
+
+## Empezar con 4.1 desde la terminal
+
+Consulta `sdd proyectos` y `sdd siguiente` para retomar el trabajo. Con un plan aprobado puedes asignar agentes por rol, recuperar tareas y validar la entrega. Usa `sdd configurar` para ver los límites activos y `sdd metricas` para revisar las interrupciones.
+
+[Guía de la versión 4.1](docs/V41.md) · [Guía de la versión 4.0](docs/V4.md) · [Ejecución fuera del chat](docs/V4.md#ejecución-fuera-del-chat) · [Entrega con autorización](docs/V4.md#entrega)
 
 ## Índice
 

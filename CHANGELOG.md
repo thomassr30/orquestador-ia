@@ -1,6 +1,20 @@
 # Cambios
 
-## Sin publicar
+## 4.1.0 · Sin publicar
+
+- Contexto del plan aprobado y asignación por rol con agente de respaldo.
+- Configuración y listado de proyectos por terminal. Reanudación de controles pendientes y límites ampliados.
+- Reparación de CI local por tarea, adaptadores de GitLab y Azure DevOps y reversión con comprobación posterior.
+- [Uso, requisitos y límites](docs/V41.md).
+
+## 4.0.0 · Sin publicar
+
+- Cola de ejecución con dependencias, recuperación, puntos de restauración y reanudación por sesión.
+- Panel local con avance, controles, filtros, decisiones, archivos, pausa y reanudación.
+- Ayuda y métricas de sesión. Aprobación explícita por sesión cuando hay varias.
+- Los planes nuevos con interfaz requieren controles de flujo, visuales y de accesibilidad. Los proyectos deben proporcionar los scripts o comandos correspondientes.
+- Entrega de terminal opcional con GitHub CLI, seguimiento de CI y comprobación posterior al despliegue.
+- [Migración, modos y límites](docs/V4.md).
 
 ### Apruebas el plan una vez: el trabajo corre completo y solo se confirma lo que borra
 - **El problema:** las confirmaciones detenían el trabajo a mitad del plan. En un proyecto real fueron 178 en nueve días: 105 por `send_message`, una herramienta interna de Claude Code; 14 por la carpeta de borradores de la propia sesión; 13 por abrir páginas de documentación; 9 por la red local, y solo 11 por git.
