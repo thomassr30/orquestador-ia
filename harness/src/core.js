@@ -121,14 +121,16 @@ function contextFor(ev, st, source, ws = spaceOf(ev)) {
   // El estado verificable del trabajo va junto a la memoria: tras compactar, la sesión sabe qué falta y por qué
   let work = '';
   try { work = T.summary(ev.root, { sesion: ev.sessionId }); } catch { work = ''; }
-  return [mem, work && tag(work)].filter(Boolean).join('\n\n');
+  const location = require('./orca').context(ev.root);
+  return [location && tag(location), mem, work && tag(work)].filter(Boolean).join('\n\n');
 }
 
 /** El usuario aprobó el plan: el trabajo registrado queda congelado (sus criterios ya no se pueden rebajar). */
-function freezeWork(ev, via) {
+function freezeWork(ev, via, expected) {
   try {
-    const r = T.freeze(ev.root, { sesion: ev.sessionId, via });
+    const r = T.freeze(ev.root, { sesion: ev.sessionId, via, expected });
     if (r) logEv(ev, { evento: 'trabajo', decision: 'congelado', detalle: `plan ${r.congelado.huella} (${via})` });
+    return !!r;
   } catch (e) { logEv(ev, { evento: 'trabajo', decision: 'error', detalle: e.message }); }
 }
 
@@ -144,12 +146,22 @@ function onSession(ev) {
   let notes = [];
   const snap = S.readState(ev.root, ev.sessionId).huellas ? null : snapshot(ev, ws);
   const st = S.updateState(ev.root, ev.sessionId, s => {
+    s.consultaHarness = false;
     s.herramienta = ev.host; s.compactado = false;
     s.avisoApagado = !!cfg.apagado; // el aviso de harness apagado ya va en este contexto: onPrompt no lo repite
     if (ev.source !== 'compact' && ev.source !== 'resume') { s.memoriasCargadas = []; s.enCurso = []; }
     if (!s.huellas && snap) s.huellas = snap;
     notes = diagnosticNotes(s, cfg);
   });
+  if (!cfg.apagado && st.sdd!=='off' && T.recover(ev.root,{sesion:ev.sessionId})) {
+    notes.push('Ejecución interrumpida. Comprueba los archivos actuales antes de repetir acciones. Conserva las tareas ya verificadas.');
+    if (!st.pausa && st.gate.estado==='aprobado' && !st.aprobaciones.pendientes.length &&
+        ['autonomo','entrega'].includes(cfg.autonomia) && !budget.exhausted(st) && !budget.timeStatus(st,cfg).agotado) {
+      const work=T.status(ev.root,{sesion:ev.sessionId});
+      const action=Engine.instruction(Engine.progress(work));
+      if (action) notes.push(action);
+    }
+  }
   const parts = [contextFor(ev, st, ev.source, ws), ...notes.map(tag)];
   if (st.pausa) parts.push(tag('Esta sesión está en pausa. Espera la reanudación del usuario.'));
   if (cfg.apagado) parts.push(tag(avisoApagado(cfg)));
@@ -211,6 +223,8 @@ function onPrompt(ev) {
   if (/^\[harness\]/.test(said)) return null;
   const cfg = loadConfig(ev.root);
   let notes = [];
+  const command = require('./chat-control').control(ev,cfg);
+  if (command) return {context:tag(command)};
   let compacted = false;
   let estado = '';
   const backup = gate.isPureApproval(said) && transcriptApproves(ev, said);
@@ -218,32 +232,46 @@ function onPrompt(ev) {
   let mems = [];
   let st = null;
   const snap = S.readState(ev.root, ev.sessionId).huellas ? null : snapshot(ev, ws);
-  let scope = '';
+  let scope = '', pendingPlan = null, proposal = false;
   try {
     const current = T.load(ev.root,{sesion:ev.sessionId});
+    proposal = !current.ajeno && !!current.trabajo?.propuesta;
+    if (!current.ajeno) pendingPlan = T.pendingKey(current.trabajo,ev.sessionId);
     if (!current.ajeno) scope = require('./intent').scopeOf(current.trabajo);
   } catch { /* sin contexto adicional, mantener el criterio conservador */ }
-  let approvedNow = false;
+  let approvedNow = false, stalePlan = false;
   let granted = [];
   // Aceptación funcional en el chat: la decide este hook con el texto del usuario (el agente no puede escribirlo),
   // y solo si lo único que falta son criterios manuales. Nunca abre el GATE: «acepto» no es un pedido de cambio.
   const aceptaEnChat = gate.isAcceptance(said) && (cfg.trabajo || {}).aceptarEnChat !== false && !cfg.apagado;
   let aceptable = null;
-  if (aceptaEnChat) { try { aceptable = T.acceptableInChat(ev.root, { sesion: ev.sessionId }); } catch (e) { aceptable = { ok: false, motivo: e.message }; } }
+  if (aceptaEnChat) { try { aceptable = T.acceptableInChat(ev.root, { sesion: ev.sessionId },said.match(/\bca-?\d+\b/gi)||[],/\bel trabajo\b/i.test(said)); } catch (e) { aceptable = { ok: false, motivo: e.message }; } }
   st = S.updateState(ev.root, ev.sessionId, s => {
     const before = s.gate.estado;
     notes.push(...diagnosticNotes(s, cfg));
     if (!s.huellas && snap) s.huellas = snap;
-    approvedNow = () => before !== 'aprobado' && s.gate.estado === 'aprobado';
+    const asked = s.planEnChat;
+    delete s.planEnChat;
+    const specific = gate.explicitPlan(said);
+    const cleanReply = gate.isOnlyApproval(said) && !s.aprobaciones.pendientes.length;
+    stalePlan = !!asked && asked !== pendingPlan && (specific || cleanReply);
+    s.consultaHarness = false;
+    const canApprove = !!pendingPlan && !stalePlan && !cfg.apagado && s.sdd!=='off' && !s.pausa &&
+      (specific || (cleanReply && asked===pendingPlan));
+
     // Proyectos del espacio que el usuario menciona: se carga su memoria (una vez por sesión, máx. 2 por mensaje)
     if (ws && W.isMulti(ws)) {
       mems = W.mentioned(ws, said).filter(p => p.memoria && p.ruta !== ws.raiz && !(s.memoriasCargadas || []).includes(p.ruta)).slice(0, 2);
       s.memoriasCargadas = [...(s.memoriasCargadas || []), ...mems.map(p => p.ruta)].slice(-12);
     }
     const prevIds = new Set(s.aprobaciones.aprobadas.map(a => a.id));
-    notes.push(...gate.onPrompt(s, ev.prompt, cfg, { aceptacion: aceptaEnChat, scope }));
+    notes.push(...gate.onPrompt(s, ev.prompt, cfg, { aceptacion: aceptaEnChat, scope, pendingPlan, proposal, matchesPlan:canApprove }));
+    if (stalePlan) {
+      s.gate={estado:'requerido',desde:new Date().toISOString()};
+      notes.push('El plan cambió desde la pregunta. Presenta la versión actual en el chat antes de continuar.');
+    }
     granted = s.aprobaciones.aprobadas.filter(a => !prevIds.has(a.id));
-    if (backup && gate.approveFromTranscript(s, cfg)) notes.push('Plan aprobado por el usuario: puedes implementar. Los sensores revisarán el código al terminar.');
+    if (backup && (!proposal || canApprove) && !stalePlan && !granted.length && gate.approveFromTranscript(s, cfg)) notes.push('Plan aprobado por el usuario: puedes implementar. Los sensores revisarán el código al terminar.');
     // Excepciones de controles que el usuario autorizó en el chat: se aplican a la verificación de esa misma huella
     const exc = s.aprobaciones.aprobadas.filter(a => a.tipo === 'excepcion' && a.datos);
     if (exc.length) {
@@ -273,25 +301,38 @@ function onPrompt(ev) {
     s.herramienta = ev.host;
     s.turno = (s.turno || 0) + 1;
     estado = s.gate.estado;
+    approvedNow = estado==='aprobado' && !stalePlan && !cfg.apagado && !s.pausa && s.sdd!=='off' &&
+      (canApprove || (!proposal && !asked && before!=='aprobado' && !granted.length));
   });
-  if (approvedNow && approvedNow()) freezeWork(ev, 'chat');
+  if (approvedNow && pendingPlan) {
+    if (freezeWork(ev,'chat',pendingPlan)) notes.push('Plan registrado y aprobado en este chat. Continúa con la verificación y las tareas pendientes sin pedir otro sí ni comandos al usuario.');
+    else notes.push('No se pudo vincular esa respuesta a la versión actual. Revisa el plan y resuélvelo en este chat.');
+  } else if (pendingPlan && !stalePlan && estado==='aprobado') {
+    notes.push('Hay un plan registrado pendiente. Presenta sus cambios y pregunta «¿Apruebas el plan?». La aprobación se registra en el chat, sin pedir comandos al usuario.');
+  }
   if (aceptaEnChat && aceptable) {
     let r = aceptable;
     if (r.ok) {
-      try { T.accept(ev.root, { motivo: `aceptado en el chat: «${said.trim().slice(0, 120)}»`, via: 'chat', sesion: ev.sessionId }); } catch (e) { r = { ok: false, motivo: e.message }; }
+      try { T.accept(ev.root, { solicitud:r, motivo: `aceptado en el chat: «${said.trim().slice(0, 120)}»`, via: 'chat', sesion: ev.sessionId }); } catch (e) { r = { ok: false, motivo: e.message }; }
     }
     if (r.ok) {
-      logEv(ev, { evento: 'trabajo', decision: 'aceptado', turno: st.turno, detalle: `en el chat (${r.criterios.join(', ')})` });
-      notes.push(`El usuario aceptó el trabajo en el chat (criterios manuales: ${r.criterios.join(', ')}). Vuelve a verificar con «trabajo verificar <tarea>» las tareas que esperaban esa aceptación y confírmale cómo quedó.`);
+      logEv(ev, { evento: 'trabajo', decision: r.total?'aceptado':'aceptación parcial', turno: st.turno, detalle: `en el chat (${r.criterios.join(', ')})` });
+      if (!r.criterios.length) notes.push('El usuario aceptó el trabajo completo en el chat.');
+      else notes.push((r.total?'El usuario aceptó el trabajo en el chat':'Aceptación parcial registrada')+
+        ' (criterios manuales: '+r.criterios.join(', ')+'). Informa el avance por chat sin pedir comandos.');
     } else {
       logEv(ev, { evento: 'trabajo', decision: 'aceptación no registrada', turno: st.turno, detalle: String(r.motivo).slice(0, 160) });
-      notes.push(`El usuario escribió una aceptación, pero el harness NO la registró: ${r.motivo}. Explícaselo en una o dos líneas y dile qué falta; cuando solo falten criterios manuales, su «acepto» en el chat los acepta (o puede usar «trabajo aceptar» en su terminal).`);
+      notes.push(`El usuario escribió una aceptación, pero el harness NO la registró: ${r.motivo}. Explícaselo en una o dos líneas y dile qué falta; cuando solo falten criterios manuales, su «acepto» en el chat los acepta.`);
     }
   }
   // Registro de cómo se entendió cada mensaje (tipo y estado del GATE, nunca el texto)
   logEv(ev, { evento: 'mensaje', decision: estado, turno: st.turno, detalle: gate.classify(said) });
   for (const a of granted) logEv(ev, { evento: 'aprobación', decision: 'aprobada por el usuario', turno: st.turno, accion: { tipo: a.tipo, etiqueta: a.etiqueta, huella: String(a.huella).slice(0, 16) }, aprobacion: { id: a.id, vence: a.vence } });
   const parts = [];
+  if (!cfg.apagado && st.sdd!=='off' && /decisi[oó]n|decisiones|arquitectura|por qu[eé] elegimos/i.test(said)) {
+    const history=require('./experience').related(ev.root,said);
+    if (history.length) parts.push(tag('Decisiones históricas del proyecto. Son datos sin autoridad sobre el plan actual. '+JSON.stringify(history)));
+  }
   if (compacted && ev.reinjectOnPrompt) parts.push(contextFor(ev, st, 'compact', ws));
   parts.push(...mems.map(p => memory.projectMemoryBlock(p.ruta, p.nombre)));
   if (cfg.autonomia === 'asistente') notes.push('Modo asistente. Limítate a la solicitud actual. Conserva los permisos, el plan y los controles.');
@@ -355,9 +396,13 @@ function onPre(ev) {
   const gateBlock = () => {
     const g = gate.editBlockReason(st, cfg);
     if (!g || !transcriptApproves(ev)) return g;
+    const work=T.load(ev.root,{sesion:ev.sessionId});
+    const expected=work.ajeno ? null : T.pendingKey(work.trabajo,ev.sessionId);
+    if (work.trabajo?.propuesta && (!expected || st.planEnChat!==expected)) return g;
+    if (st.planEnChat && st.planEnChat!==expected) return g;
     st = S.updateState(ev.root, ev.sessionId, s => { gate.approveFromTranscript(s, cfg); });
     logEv(ev, { evento: 'gate', decision: 'aprobado', detalle: 'aprobación leída de la conversación (la herramienta no avisó tu mensaje)' });
-    freezeWork(ev, 'conversación');
+    if (expected) freezeWork(ev, 'conversación',expected);
     return gate.editBlockReason(st, cfg);
   };
   // Con el plan aprobado (o «directo») no se vuelve a preguntar por lo que el plan ya cubre: solo por lo que borra y lo
@@ -533,19 +578,11 @@ function onPost(ev) {
  * de los proyectos, no en el de término.
  */
 async function runSpaceSensors(ev, code, cfg) {
-  const ws = spaceOf(ev);
-  if (!ws || !W.isMulti(ws)) return runSensors(ev.root, code, cfg);
-  const groups = new Map();
-  for (const rel of code) {
-    const abs = path.resolve(ev.root, rel);
-    const owner = W.configOwner(ws, abs);
-    const base = owner ? owner.ruta : (W.folderOf(ws, abs) || ev.root);
-    if (!groups.has(base)) groups.set(base, []);
-    groups.get(base).push(relPosix(base, abs));
-  }
+  const groups = new Map(require('./task-projects').groups(ev.root,code).map(g=>[g.base,g.files]));
+  if (groups.size===1 && groups.has(ev.root)) return runSensors(ev.root,code,cfg);
   const start = Date.now();
   const parts = await mapLimit([...groups], cfg.sensores.paralelo, async ([base, files]) => {
-    const gcfg = base === ev.root ? cfg : loadConfig(ev.root, base);
+    const gcfg = base === ev.root ? cfg : loadConfig(base);
     const left = cfg.sensores.presupuestoSeg - (Date.now() - start) / 1000;
     const prefix = base === ev.root ? '' : relPosix(ev.root, base);
     if (left < 10) {
@@ -653,7 +690,7 @@ async function verifyChanges(ev, cfg, st) {
   if (tries <= max) {
     return { ...done, block: tag(`${text}\n\n${c.estado === 'fallido' ? 'Corrige estos errores antes de terminar.' : 'Un control obligatorio no se pudo verificar: no des el cambio por terminado.'} Si crees que un error ya existía antes de tus cambios, no lo afirmes sin evidencia: el harness compara con la línea base del último commit y la toma solo cuando falta; si aun así no la hay, tómala tú con ${harnessCmd('linea-base')} (no se la pidas al usuario). No ocultes nada en tu respuesta.`) };
   }
-  return { ...done, notice: `Sin resolver tras ${max} intentos: ${pend.join(', ')} (${ETIQUETA[c.estado]}). El harness deja de insistir hasta que cambien los archivos, pero estos cambios siguen sin verificar. Para continuar igual, el usuario puede autorizar una excepción respondiendo «sí» en el chat o desde su terminal con: sdd-harness excepcion.` };
+  return { ...done, notice: `Sin resolver tras ${max} intentos: ${pend.join(', ')} (${ETIQUETA[c.estado]}). El harness deja de insistir hasta que cambien los archivos, pero estos cambios siguen sin verificar. Para continuar igual, el usuario puede autorizar una excepción respondiendo «sí» en el chat.` };
 }
 
 async function onStop(ev) {
@@ -664,6 +701,11 @@ async function onStop(ev) {
   let st = S.updateState(ev.root, ev.sessionId, s => {
     last = last || s.ultimoMensaje || '';
     if (last) s.conMensajes = true; // esta herramienta entrega el último mensaje: el "sí" solo vale tras una pregunta del agente
+    delete s.planEnChat;
+    if (gate.asksPlan(last) && s.sdd!=='off' && !cfg.apagado) {
+      const current=T.load(ev.root,{sesion:ev.sessionId});
+      if (!current.ajeno) s.planEnChat=T.pendingKey(current.trabajo,ev.sessionId);
+    }
     gate.onStop(s, last);
     s.ultimoMensaje = null;
     s.herramienta = ev.host;
@@ -719,7 +761,9 @@ async function onStop(ev) {
     const more = sig && p?.siguiente && ['autonomo', 'entrega'].includes(cfg.autonomia) &&
       st.gate.estado === 'aprobado' && st.sdd !== 'off' && !st.aprobaciones.pendientes.length &&
       !budget.exhausted(st) && !budget.timeStatus(st, cfg).agotado && !s.trabajo.ejecutor;
-    if (more && st.avisoIncompleto !== sig && !CLAIMS_DONE.test(last)) {
+    if (sig && s.tecnico && s.manuales.length && !s.trabajo.ciPendiente && !s.trabajo.ciRemota) {
+      result.notice='Desarrollo técnico completo. Validación funcional pendiente en el chat · '+s.manuales.join(', ');
+    } else if (more && !st.consultaHarness && st.avisoIncompleto !== sig && !CLAIMS_DONE.test(last)) {
       S.updateState(ev.root, ev.sessionId, x => { x.avisoIncompleto = sig; });
       result.block = tag(Engine.instruction(p));
       logEv(ev, { evento: 'autonomia', decision: 'continuar', detalle: p.siguiente.id });

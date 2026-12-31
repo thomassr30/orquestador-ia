@@ -8,7 +8,6 @@
 
 const A = require('./aprobaciones');
 const { redact } = require('./secrets');
-const { harnessCmd } = require('./paths');
 
 // Límites de palabra que entienden tildes y ñ (\b de JavaScript solo considera ASCII).
 const W = '[\\p{L}\\p{N}_]';
@@ -16,7 +15,14 @@ const words = (list, flags = 'iu') => new RegExp(`(?<!${W})(?:${list})(?!${W})`,
 
 const NEGATED = /^[\s¡!"'«]*[\p{L}]+\s+que\s+no(?![\p{L}])/iu; // "claro que no", "obvio que no"
 const CONDITIONAL_SI = /^[\s¡!"'«]*si\s+(?:puedes|pod[eé]s|podr[ií]as|quieres|quer[eé]s|hay|es|est[aá]n?|tienes|ten[eé]s|no|se|me|te|lo|la|los|las|el|ella|ellos|existe|falla|funciona|fuera|fuese|necesitas|ves)(?![\p{L}\p{N}_])/iu;
-const ESCAPE = words('directo|directamente|sin plan|sin gate|no (?:necesito|hace falta) (?:el |un )?plan');
+const ESCAPE = words('sin plan|sin gate|no (?:necesito|hace falta) (?:el |un )?plan');
+// Un adverbio en la descripción del código («exporta directamente una función»)
+// no es una instrucción para omitir la aprobación.
+function wantsDirect(text) {
+  const first=String(text).trim().split('\n')[0];
+  return ESCAPE.test(first) ||
+    /(?:^|[,;:]\s*|\b(?:hazlo|aplica|implementa|procede|dale|ejecuta)\s+)direct(?:o|amente)(?:$|[\s.,!:])/i.test(first);
+}
 // Apagar / volver a encender el orquestador para el resto de la conversación
 const SDD_OFF = words('sin sdd|sin (?:el )?orquestador|(?:desactiva|desactivar|apaga|apagar|deshabilita) (?:el )?(?:sdd|orquestador)|no uses (?:el )?(?:sdd|orquestador)');
 const SDD_ON = words('con sdd|(?:activa|activar|reactiva|reactivar|enciende|usa|usar|vuelve a usar) (?:el )?(?:sdd|orquestador)');
@@ -186,6 +192,18 @@ function asksUser(lastMessage) {
   return GATE_QUESTION.test(t) || t.slice(-400).includes('?');
 }
 
+function asksPlan(message) {
+  const text=fold(String(message || '')).replace(/[*_`]/g,'').trim();
+  const last=text.split('?');
+  if (last.length<2 || !/^(?:[\s.!,]*(?:\(si\s*\/\s*no\s*\/\s*ajustes\))?)$/.test(last.at(-1))) return false;
+  const q=last.at(-2).split(/[¿\n]/).pop().trim();
+  return /^(?:apruebo|apruebas|confirmas|autorizas|aplico|ejecuto|procedo con|continuo con|seguimos con|te parece bien|quieres que aplique|quieres que implemente|doy por aprobado) (?:el |la |esta |este )?(?:nuevo |nueva )?(?:plan|propuesta|implementacion)(?: actualizado| actualizada| de trabajo| de implementacion| y (?:continuo|procedo|lo aplico))?$/.test(q) ||
+    (/\b(?:plan|propuesta)\b/.test(text) && /^(?:lo aplico|la aplico|lo apruebas|la apruebas|procedo con los cambios)$/.test(q));
+}
+function explicitPlan(text) {
+  return /^(?:si[, ]+)?(?:apruebo|confirmo|autorizo) (?:el |la |este |esta )?(?:plan|propuesta|implementacion)(?: pendiente| registrado| actualizada| actualizado)?[.!]*$/.test(fold(text).trim());
+}
+
 /**
  * Actualiza el estado con el mensaje del usuario. Devuelve avisos para el agente.
  * @param {object} state estado de la sesión (se modifica)
@@ -199,11 +217,12 @@ function onPrompt(state, prompt, cfg, opts = {}) {
   state.mensajeUsuario = redact(text.replace(/\s+/g, ' ')).slice(0, 60);
   const notes = [];
   const g = state.gate;
-  const approval = isApproval(text);
+  const planOnly = explicitPlan(text);
+  const approval = isApproval(text) || planOnly;
   const now = new Date().toISOString();
 
   // Acciones críticas que esperaban confirmación en el chat (ligadas a la acción exacta; ver aprobaciones.js)
-  const reply = A.onUserReply(state, text, approval, { vigenciaMin: Number((cfg.aprobaciones || {}).vigenciaMin) || 30 });
+  const reply = planOnly ? { notas:[], habia:false } : A.onUserReply(state, text, approval, { vigenciaMin: Number((cfg.aprobaciones || {}).vigenciaMin) || 30 });
   const commandsPending = reply.habia;
   notes.push(...reply.notas);
 
@@ -240,10 +259,13 @@ function onPrompt(state, prompt, cfg, opts = {}) {
     return [...notes, 'Seguimiento del objetivo aprobado. Continúa sin repetir el plan, solo dentro del alcance acordado.'];
   }
   // Un "sí" a un comando no aprueba el plan, salvo que el agente haya mostrado la pregunta del GATE.
-  const approvesPlan = approval && ((g.estado === 'pendiente' && (g.conPlan || !commandsPending)) || (g.estado === 'requerido' && !commandsPending && !state.conMensajes));
+  const awaiting = g.estado==='pendiente' || (g.estado==='requerido' && !state.conMensajes);
+  const explicit = planOnly && opts.pendingPlan;
+  const matches = !opts.pendingPlan || (!state.conMensajes && !opts.proposal) || opts.matchesPlan;
+  const approvesPlan = explicit || (approval && !commandsPending && (opts.matchesPlan || (awaiting && matches)));
   // gate 'pedido' conserva el criterio anterior: solo abre el GATE un pedido reconocido por su texto.
   const pide = cfg.gate === 'pedido' ? isChangeRequest(text) : requiresPlan(text);
-  if (ESCAPE.test(text)) {
+  if (wantsDirect(text)) {
     state.gate = { estado: 'libre', desde: now };
     state.objetivo = redact(text.replace(/\s+/g, ' ').trim()).slice(0, 300);
     notes.push('Pedido marcado como directo: puedes editar sin presentar plan (igual valida con tests/lint).');
@@ -269,7 +291,7 @@ function onPrompt(state, prompt, cfg, opts = {}) {
 function onStop(state, lastMessage) {
   if (state.sdd === 'off') return;
   const e = state.gate.estado;
-  const withPlan = GATE_QUESTION.test(String(lastMessage || ''));
+  const withPlan = asksPlan(lastMessage);
   // Si el agente terminó su turno con las ediciones bloqueadas, está esperando al usuario (aunque no lo haya
   // formulado como pregunta): el siguiente "sí" cuenta como aprobación.
   // Si muestra la pregunta del GATE, queda esperando aprobación aunque el harness no haya detectado el pedido
@@ -279,7 +301,7 @@ function onStop(state, lastMessage) {
 }
 
 /** Tipo de mensaje, para el registro (sin guardar el texto). */
-const classify = text => SDD_OFF.test(switchScope(text)) ? 'sin sdd' : SDD_ON.test(switchScope(text)) ? 'con sdd' : ESCAPE.test(text) ? 'directo'
+const classify = text => SDD_OFF.test(switchScope(text)) ? 'sin sdd' : SDD_ON.test(switchScope(text)) ? 'con sdd' : wantsDirect(text) ? 'directo'
   : isApproval(text) ? 'aprobación' : isChangeRequest(text) ? 'pedido de cambio' : SMALL_TALK.test(text) ? 'saludo'
   : isConsulta(text) ? 'consulta' : 'pedido sin verbo reconocido';
 
@@ -308,7 +330,7 @@ function editBlockReason(state, cfg) {
   const e = state.gate.estado;
   if (e === 'requerido' || e === 'pendiente' || (cfg.gate === 'siempre' && e === 'inicial')) {
     return 'GATE del harness: el plan de este cambio aún no está aprobado por el usuario. Presenta el plan (qué y por qué, archivos por capa, tests previstos, riesgos) y termina con «¿Apruebo la implementación? (sí / no / ajustes)». Si el cambio es trivial, pregunta si lo aplicas directo. Termina tu turno ahí. El usuario aprueba con su propio lenguaje ("sí", "dale", "ok", "ya", "desarrolla", "implementa", "procede", "hazlo", "directo"…): no le exijas una palabra exacta. Mientras tanto puedes explorar (leer, buscar, correr tests); no intentes editar por otra vía.'
-      + (state.mensajeUsuario ? ` (Último mensaje del usuario según el harness: «${state.mensajeUsuario}»; si no coincide con lo que escribió, pídele que apruebe desde su terminal con: ${harnessCmd('aprobar')})` : '');
+      + (state.mensajeUsuario ? ` (Último mensaje del usuario según el harness: «${state.mensajeUsuario}»; si falta la aprobación, resuélvela en este chat con «apruebo el plan». No pidas comandos ni una terminal)` : '');
   }
   return null;
 }
@@ -317,4 +339,4 @@ function editBlockReason(state, cfg) {
 const FIGMA = /figma\.com\/(file|design|proto|board)\//i;
 const mencionaFuente = text => { const t = String(text || ''); return TICKET.test(t) || FIGMA.test(t); };
 
-module.exports = { mencionaFuente, onPrompt, onStop, editBlockReason, workApproved, approveFromTranscript, classify, isAcceptance, isApproval, isPureApproval, isOnlyApproval, isChangeRequest, isConsulta, requiresPlan, switchScope, asksUser, userText, GATE_QUESTION };
+module.exports = { asksPlan, explicitPlan, mencionaFuente, onPrompt, onStop, editBlockReason, workApproved, approveFromTranscript, classify, isAcceptance, isApproval, isPureApproval, isOnlyApproval, isChangeRequest, isConsulta, requiresPlan, switchScope, asksUser, userText, GATE_QUESTION };
