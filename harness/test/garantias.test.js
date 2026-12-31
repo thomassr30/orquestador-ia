@@ -207,11 +207,13 @@ test('EST-2: sin candado no se escribe; la acción crítica se deniega en vez de
   fs.writeFileSync(`${file}.lock`, JSON.stringify({ pid: process.pid, token: 'otro', en: Date.now() }));
   assert.throws(() => S.updateState(d, 's', s => { s.x = 1; }), e => e.code === 'candado');
   assert.strictEqual(S.readState(d, 's').x, undefined);
+  assert.throws(() => S.withLock(file, () => {}, { timeoutMs: 0 }), e => e.code === 'candado', 'un candado vivo no se roba');
   assert.match((await E(d, 's', 'pre', shell('rm -r build'))).reason, /estado del harness no está disponible/);
   fs.writeFileSync(`${file}.lock`, JSON.stringify({ pid: 2 ** 22 + 12345, token: 'muerto', en: Date.now() }));
-  const t0 = Date.now();
+  // Sin tiempo de espera: solo entra si el candado se libera en el acto. No depende del reloj ni del disco del equipo.
+  assert.doesNotThrow(() => S.withLock(file, () => {}, { timeoutMs: 0 }), 'el candado de un proceso que ya no existe se libera de inmediato');
   S.updateState(d, 's', s => { s.x = 2; });
-  assert.ok(Date.now() - t0 < 1000, 'el candado de un proceso que ya no existe se libera de inmediato');
+  assert.strictEqual(S.readState(d, 's').x, 2);
 });
 
 test('EST-3: harness.json corrupto: se usa su última versión válida y se avisa', async () => {
