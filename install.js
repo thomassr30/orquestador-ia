@@ -6,6 +6,7 @@
  * Uso:
  *   node install.js                      instala en las herramientas detectadas (o las de la instalación anterior)
  *   node install.js --detect             vuelve a detectar herramientas instaladas
+ *   node install.js --targets=orca       añade Claude Code y Codex a los destinos existentes
  *   node install.js --targets=all        instala en todas
  *   node install.js --targets=claude,opencode
  *   node install.js --dry-run            muestra qué haría, sin escribir
@@ -697,9 +698,12 @@ function selectTargets() {
   if (!t && !opt('detect') && prev && (prev.targets || []).length) return prev.targets.filter(k => TARGETS[k]);
   if (t === 'all') return Object.keys(TARGETS);
   if (t) {
-    const list = t.split(',').map(s => s.trim()).filter(Boolean);
+    const requested = t.split(',').map(s => s.trim()).filter(Boolean);
+    const list = requested.includes('orca')
+      ? [...new Set([...(prev?.targets || []).filter(k => TARGETS[k]),'claude','codex',...requested.filter(k=>k!=='orca')])]
+      : requested;
     const bad = list.filter(x => !TARGETS[x]);
-    if (bad.length) { console.error(`Destinos desconocidos: ${bad.join(', ')}. Válidos: ${Object.keys(TARGETS).join(', ')}, all`); process.exit(1); }
+    if (bad.length) { console.error(`Destinos desconocidos: ${bad.join(', ')}. Válidos: ${Object.keys(TARGETS).join(', ')}, orca, all`); process.exit(1); }
     return list;
   }
   return Object.keys(TARGETS).filter(k => TARGETS[k].detect.some(p => fs.existsSync(p)) || (TARGETS[k].cli && hasCli(TARGETS[k].cli)));
@@ -741,7 +745,7 @@ function installProjectMcp() {
   if (!servers.length) { console.error(`No quedó ningún servidor que registrar de: ${pedidos.join(', ')}. Revisa el aviso de más arriba.`); process.exit(1); }
   const tkeys = (val('targets') === 'all' ? Object.keys(PROJECT_MCP) : (val('targets') || 'claude').split(',').map(s => s.trim()).filter(Boolean));
   const bad = tkeys.filter(k => !PROJECT_MCP[k]);
-  if (bad.length) { console.error(`Destinos sin configuración de MCP por proyecto: ${bad.join(', ')}. Válidos: ${Object.keys(PROJECT_MCP).join(', ')}, all. Codex solo admite MCP globales.`); process.exit(1); }
+  if (bad.length) { console.error(`Destinos sin configuración de MCP por proyecto: ${bad.join(', ')}. Válidos: ${Object.keys(PROJECT_MCP).join(', ')}, orca, all. Codex solo admite MCP globales.`); process.exit(1); }
   // Puede ser un repositorio o una carpeta con varios. La herramienta solo lee la configuración de MCP de la carpeta
   // que abre (no la de las carpetas de arriba), y una carpeta con varios repos se abre de tres formas: entera, con un
   // *.code-workspace (la herramienta parte en una de sus carpetas) o un repo suelto. Para que sirva en las tres se

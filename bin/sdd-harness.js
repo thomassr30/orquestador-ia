@@ -46,7 +46,7 @@ const { HOME, SDD_HOME, fwd } = require(path.join(SRC, 'paths'));
 const argv = process.argv.slice(2);
 // Opciones con valor: --motivo "x", --json '{…}', --archivo ruta, --responsable nombre (también --opcion=valor)
 // --json lleva valor solo en «trabajo plan --json '{…}'»; en doctor es una bandera (salida para máquinas)
-const VALUED = ['--contrato-ci','--rondas','--rapido','--profundo','--paralelos','--inactividad','--intentos', '--alterno', '--rol', '--proveedor', '--revertir', '--validar-reversion', '--ci', '--reparar', '--tarea-ci', '--pasos', '--segundos', '--por-paso', '--autonomia','--pr-id', '--vista', '--agente', '--base', '--desplegar', '--comprobar','--motivo', '--archivo', '--responsable', '--explicar', '--sesion', '--para', '--donde', '--tarea', '--respuesta', '--desde', '--ruta', '--sin-base', '--usuario', '--solo', '--trabajo', ...(argv[0] === 'trabajo' ? ['--json'] : [])];
+const VALUED = ['--coste-rapido','--coste-profundo','--reintentos-red','--run-id','--contrato-ci','--rondas','--rapido','--profundo','--paralelos','--inactividad','--intentos', '--alterno', '--rol', '--proveedor', '--revertir', '--validar-reversion', '--ci', '--reparar', '--tarea-ci', '--pasos', '--segundos', '--por-paso', '--autonomia','--pr-id', '--vista', '--agente', '--base', '--desplegar', '--comprobar','--motivo', '--archivo', '--responsable', '--explicar', '--sesion', '--para', '--donde', '--tarea', '--respuesta', '--desde', '--ruta', '--sin-base', '--usuario', '--solo', '--trabajo', ...(argv[0] === 'trabajo' ? ['--json'] : [])];
 const opt = name => { const i = argv.indexOf(name); if (i >= 0) return argv[i + 1]; const eq = argv.find(a => a.startsWith(`${name}=`)); return eq ? eq.slice(name.length + 1) : undefined; };
 const motivo = opt('--motivo') || '';
 const positional = argv.filter((a, i) => !a.startsWith('--') && !VALUED.includes(argv[i - 1]));
@@ -71,6 +71,12 @@ function selected(strict = false) {
   const sessions = S.listSessions(root).filter(x => !x.danado);
   const id = opt('--sesion');
   if (id && !sessions.some(s => s.sesion === id)) throw Error('Sesión desconocida. Consulta sdd estado.');
+  if (!id && sessions.length>1 && ['monitor','ejecutar','entregar','metricas','siguiente'].includes(cmd)) {
+    const owners=new Set(T4.list(root).filter(row=>row.trabajo?.congelado && !row.trabajo.cerrado).flatMap(row=>row.sesiones));
+    const linked=sessions.filter(s=>owners.has(s.sesion));
+    if (linked.length===1 && linked[0].gate?.estado==='aprobado' &&
+        sessions.every(s=>s===linked[0] || (!owners.has(s.sesion) && ['libre','inicial'].includes(s.gate?.estado)))) return linked[0];
+  }
   if (strict && !id && sessions.length > 1) throw Error('Hay varias sesiones. Indica --sesion ID para elegir el trabajo.');
   return sessions.find(s => !id || s.sesion === id);
 }
@@ -482,7 +488,10 @@ async function sensores() {
   const cfg = loadConfig(root);
   const pasos = plan(root, files, cfg);
   if (pasos.length) console.log(`Controles detectados: ${pasos.map(p => `${p.nombre}${p.modulo && p.modulo !== '.' ? ` [${p.modulo}]` : ''}${p.runner ? ` (${p.runner})` : ''}`).join(' · ')}`);
+  const receipts=require('../harness/src/sensor-receipt');
+  const before=receipts.signature(root,files,cfg);
   const run = await runSensors(root, files, cfg);
+  receipts.save(root,files,cfg,before,run);
   if (!run.ran) { console.log('No hay sensores aplicables a los archivos modificados: quedan sin verificar. Revisa qué detecta el harness con «sdd-harness.js doctor» o fija el comando en .sdd/harness.json → sensores.comandos.'); process.exitCode = 1; return; }
   console.log(summarize(run, files.length));
   process.exitCode = run.ok ? 0 : 1;
@@ -586,7 +595,7 @@ async function trabajo() {
         console.log(`${r.tecnico ? '✓' : '•'} ${r.id} ${r.texto}`);
         for (const c of r.criterios) console.log(`    ${c.ok ? '✓' : c.manual ? '?' : '✗'} ${c.id} ${c.texto || ''} [${c.control ? `control ${c.control}` : c.comando ? 'comando' : 'manual'}] — ${c.motivo}`);
       }
-      for (const x of st.tareas) console.log(`${x.estado === 'verificada' ? '✓' : x.estado === 'bloqueada' ? '⏸' : '•'} ${x.id} ${x.titulo} — ${T.ETAREA[x.estado]}${x.responsable ? ` (${x.responsable})` : ''}${x.motivo ? `: ${x.motivo}` : ''}${(x.intentos || []).length ? ` · ${x.intentos.length} intento(s)` : ''}`);
+      for (const x of st.tareas) console.log(`${x.estado === 'verificada' ? '✓' : x.estado === 'bloqueada' ? '⏸' : '•'} ${x.id} ${x.titulo} — ${x.esperaAceptacion?'pendiente de aceptación funcional':T.ETAREA[x.estado]}${x.responsable ? ` (${x.responsable})` : ''}${x.motivo ? `: ${x.motivo}` : ''}${(x.intentos || []).length ? ` · ${x.intentos.length} intento(s)` : ''}`);
       for (const q of st.abiertas || []) console.log(`? ${q.id} ${q.texto}${q.para ? ` → ${q.para}` : ''}${q.donde ? ` [${q.donde}]` : ''}${q.tarea ? ` · bloquea ${q.tarea}` : ''}`);
       if ((t.decisiones || []).length) console.log(`Decisiones: ${t.decisiones.map(d => `${d.texto} (${d.motivo})`).join(' · ')}`);
       if (st.faltan.length) console.log(`\nFalta:\n${st.faltan.map(f => `  - ${f}`).join('\n')}`);
@@ -600,6 +609,7 @@ async function trabajo() {
       if (!sel.sesion && !S.listSessions(root).length) sel.sesion = 'terminal';
       const r = T.setPlan(root, raw, { ...sel, sinBase: opt('--sin-base') });
       if (!r.ok) { console.log(`Plan rechazado:\n${r.errores.map(e => `  - ${e}`).join('\n')}`); process.exitCode = 2; return; }
+      for (const aviso of r.avisos || []) console.log('Revisión previa · '+aviso);
       if (sel.sesion === 'terminal') S.updateState(root,sel.sesion,s => {
         s.herramienta = 'terminal';
         s.gate = { estado:'pendiente', conPlan:true, desde:new Date().toISOString() };
@@ -649,7 +659,7 @@ async function trabajo() {
       for (const c of r.controles) console.log(`${SIMBOLO[c.estado] || '•'} ${c.nombre}${c.modulo && c.modulo !== '.' ? ` [${c.modulo}]` : ''}: ${ETIQUETA[c.estado]}${c.motivo ? ` (${c.motivo})` : ''}`);
       if (!r.controles.length) console.log(`• ${ETIQUETA[r.resultado.estado]}: ${r.resultado.motivo}`);
       out(r);
-      if (r.sinProgreso) console.log('La tarea quedó bloqueada por falta de progreso: detente y consulta al usuario.');
+      if (r.sinProgreso) console.log('La tarea quedó bloqueada por falta de progreso: continúa las tareas independientes y revisa el diagnóstico.');
       process.exitCode = verificadoEstado(r.resultado.estado) ? 0 : 1;
       return;
     }
@@ -1069,9 +1079,11 @@ function pedirOculto(mensaje) {
 }
 
 function ayuda() {
-  console.log(`SDD 4.2 · Desarrollo y verificación
+  console.log(`SDD 4.4 · Desarrollo y verificación
+  sdd monitor [--una-vez]             Seguimiento en terminal
   sdd proyectos [--json]              Sesiones recientes por proyecto
-  sdd configurar [--autonomia MODO] [--pasos N] [--segundos N] [--por-paso N] [--intentos N] [--confirmar]
+  sdd configurar [--autonomia MODO] [--pasos N] [--segundos N] [--por-paso N] [--intentos N]
+    [--paralelos 1..8] [--inactividad SEG] [--confirmar]
   sdd estado [--detalle | --json]    Progreso, decisiones y verificaciones
   sdd panel [--vista URL]             Panel en vivo con enlace a la aplicación local
   sdd metricas [--json]               Continuidad, avisos y recuperación
@@ -1079,10 +1091,12 @@ function ayuda() {
   sdd trabajo estado                  Criterios, tareas y evidencias
   sdd siguiente                       Próxima tarea disponible
   sdd pausar | reanudar               Controlar la sesión
+  sdd orca                         Comprobar el worktree activo de Orca
   sdd ejecutar --agente "comando"     Procesar la cola aprobada con un ejecutor local
   sdd ejecutar --agente CMD [--rol nombre=CMD] [--alterno CMD]
-    [--paralelos 1..8] [--inactividad SEG] [--rapido CMD] [--profundo CMD] [--aprender]
+    [--paralelos 1..8] [--inactividad SEG] [--rapido CMD] [--profundo CMD] [--aprender] [--aislar] [--reintentos-red 0..10]
   sdd entregar --ci CMD [--reparar CMD --tarea-ci ID --contrato-ci TEXTO --rondas 1..3] --confirmar
+  sdd entregar --run-id N --confirmar    Validar revisión en GitHub Actions
   sdd entregar --proveedor github|gitlab|azure [--pr --base main | --pr-id N] --confirmar
   sdd entregar --desplegar CMD --comprobar CMD [--revertir CMD --validar-reversion CMD] --confirmar
   sdd doctor | registro | eventos      Diagnóstico y actividad
@@ -1092,6 +1106,7 @@ Usa --sesion ID si hay varias conversaciones. Más comandos: ${Object.keys(cmds)
 function numberOption(flag, max, fallback) {
   const value=opt(flag);
   if (value===undefined) return fallback;
+  if (['--inactividad','--reintentos-red'].includes(flag) && value==='0') return 0;
   if (!/^[1-9]\d*$/.test(value) || Number(value)>max) throw Error(flag+' admite enteros de 1 a '+max);
   return Number(value);
 }
@@ -1107,10 +1122,10 @@ async function control() {
   const p = Engine.progress(T4.status(root, sel));
   if (!p) throw Error('Sin trabajo vinculado. Consulta sdd trabajo listar.');
   const cfg = loadConfig(root);
-  const routing = {fast:opt('--rapido'),deep:opt('--profundo'),learn:flags.has('--aprender'),
-    idle:numberOption('--inactividad',86400,0),alterno:opt('--alterno')};
+  const routing = {fastCost:numberOption('--coste-rapido',100,0),deepCost:numberOption('--coste-profundo',100,0),fast:opt('--rapido'),deep:opt('--profundo'),learn:flags.has('--aprender'),
+    idle:numberOption('--inactividad',86400,cfg.trabajo.inactividad),alterno:opt('--alterno')};
   if (cmd === 'entregar') return require(path.join(SRC, 'delivery')).deliver(root, sel, cfg, { proveedor:opt('--proveedor'), revertir:opt('--revertir'), validarReversion:opt('--validar-reversion'),
-    routing, contract:opt('--contrato-ci'), rounds:numberOption('--rondas',3,3), ci:opt('--ci'), reparar:opt('--reparar'), tareaCI:opt('--tarea-ci'),
+    routing, runId:opt('--run-id'), contract:opt('--contrato-ci'), rounds:numberOption('--rondas',3,3), ci:opt('--ci'), reparar:opt('--reparar'), tareaCI:opt('--tarea-ci'),
     pr: flags.has('--pr'), prId: opt('--pr-id'), base: opt('--base'), confirmar: flags.has('--confirmar'), desplegar: opt('--desplegar'), comprobar: opt('--comprobar') });
   if (cmd === 'siguiente') {
     if (s.pausa || cfg.apagado || s.sdd === 'off' || s.gate.estado !== 'aprobado' || s.aprobaciones.pendientes.length) {
@@ -1130,9 +1145,9 @@ async function control() {
     if (!/^[a-z0-9_-]+$/i.test(name) || !args.join('=').trim()) throw Error('Usa --rol nombre=comando');
     roles.set(name,args.join('='));
   }
-  const result = await Engine.execute(root, sel, cfg, opt('--agente'), console.log, { roles,...routing,parallel:numberOption('--paralelos',8,1) });
+  const result = await Engine.execute(root, sel, cfg, opt('--agente'), console.log, { roles,...routing,isolate:flags.has('--aislar'),retries:numberOption('--reintentos-red',10,2),parallel:numberOption('--paralelos',8,cfg.trabajo.paralelos) });
   console.log(JSON.stringify(result, null, 2));
-  if (!result?.completo) process.exitCode = 2;
+  if (!result?.completo && !(result?.tecnico && result.manuales.length && !result.ciPendiente)) process.exitCode = 2;
 }
 function metricas() {
   const sesion = selected()?.sesion;
@@ -1175,6 +1190,16 @@ function proyectos() {
   if (!rows.length) console.log('Sin sesiones recientes.');
   for (const r of rows) console.log([r.proyecto,r.sesion,r.estado,r.ultimoPaso,r.pendientes ? r.pendientes+' decisiones' : ''].filter(Boolean).join(' · '));
 }
-const cmds = { configurar, proyectos, metricas, ayuda, help: ayuda, panel, siguiente: control, ejecutar: control, pausar: control, reanudar: control, entregar: control, estado, doctor, sensores, registro, eventos, aprobar, consumo, reglas, puntos, deshacer, workspace, worktree, perfil, apagar, encender, excepcion, 'excepción': excepcion, 'linea-base': lineaBase, trabajo, credencial, credenciales: credencial, hooks: () => { const rows = clientes(); imprimirClientes(rows); if (rows.some(r => r.falla)) process.exitCode = 1; } };
+function monitor() {
+  const sesion=selected()?.sesion;
+  if (!sesion) throw Error('No hay sesiones registradas.');
+  return require(path.join(SRC,'monitor')).watch(root,{sesion},flags.has('--una-vez'));
+}
+function orca() {
+  const info=require('../harness/src/orca').inspect(root);
+  if (flags.has('--setup') && !info.entorno) throw Error('Falta ORCA_WORKTREE_PATH en el setup.');
+  console.log(JSON.stringify(info));
+}
+const cmds = { orca, monitor, configurar, proyectos, metricas, ayuda, help: ayuda, panel, siguiente: control, ejecutar: control, pausar: control, reanudar: control, entregar: control, estado, doctor, sensores, registro, eventos, aprobar, consumo, reglas, puntos, deshacer, workspace, worktree, perfil, apagar, encender, excepcion, 'excepción': excepcion, 'linea-base': lineaBase, trabajo, credencial, credenciales: credencial, hooks: () => { const rows = clientes(); imprimirClientes(rows); if (rows.some(r => r.falla)) process.exitCode = 1; } };
 if (!cmds[cmd]) { console.error('Comandos: estado | doctor | hooks | sensores | linea-base | trabajo | credencial | registro | eventos | consumo | reglas | workspace | perfil | puntos | deshacer | aprobar | excepcion | apagar | encender'); process.exit(1); }
 Promise.resolve(cmds[cmd]()).catch(e => { console.error(e.message); process.exit(1); });
