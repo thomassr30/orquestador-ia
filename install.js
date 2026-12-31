@@ -745,7 +745,7 @@ function installProjectMcp() {
   if (!servers.length) { console.error(`No quedó ningún servidor que registrar de: ${pedidos.join(', ')}. Revisa el aviso de más arriba.`); process.exit(1); }
   const tkeys = (val('targets') === 'all' ? Object.keys(PROJECT_MCP) : (val('targets') || 'claude').split(',').map(s => s.trim()).filter(Boolean));
   const bad = tkeys.filter(k => !PROJECT_MCP[k]);
-  if (bad.length) { console.error(`Destinos sin configuración de MCP por proyecto: ${bad.join(', ')}. Válidos: ${Object.keys(PROJECT_MCP).join(', ')}, orca, all. Codex solo admite MCP globales.`); process.exit(1); }
+  if (bad.length) { console.error(`Destinos sin configuración de MCP por proyecto: ${bad.join(', ')}. Válidos: ${Object.keys(PROJECT_MCP).join(', ')}, all. Codex solo admite MCP globales.`); process.exit(1); }
   // Puede ser un repositorio o una carpeta con varios. La herramienta solo lee la configuración de MCP de la carpeta
   // que abre (no la de las carpetas de arriba), y una carpeta con varios repos se abre de tres formas: entera, con un
   // *.code-workspace (la herramienta parte en una de sus carpetas) o un repo suelto. Para que sirva en las tres se
