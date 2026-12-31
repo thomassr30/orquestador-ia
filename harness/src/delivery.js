@@ -143,8 +143,9 @@ async function deliver(root, sel, cfg, options, run = runShell) {
       await step('Registrar reparación','git commit -m "Corregir verificación de integración" -- '+changes.join(' '));
       const previous=head;
       head=await step('Nueva revisión','git rev-parse HEAD');
-      if (head===previous || await step('Padre','git rev-parse HEAD^')!==previous) throw Error('Revisión inesperada.');
-      const committed=await step('Archivos registrados','git diff --name-only HEAD^ HEAD');
+      // HEAD~1 y no HEAD^: en cmd.exe «^» es el carácter de escape y desaparece.
+      if (head===previous || await step('Padre','git rev-parse HEAD~1')!==previous) throw Error('Revisión inesperada.');
+      const committed=await step('Archivos registrados','git diff --name-only HEAD~1 HEAD');
       if (committed!==changes.join('\n')) throw Error('Se registraron cambios adicionales.');
       await unchanged();
       await step('Publicar reparación','git push origin '+head+':refs/heads/'+branchFix);

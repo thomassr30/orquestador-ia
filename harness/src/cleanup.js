@@ -2,12 +2,14 @@
 const fs=require('fs'),path=require('path'),crypto=require('crypto');
 const {groups}=require('./task-projects');
 const {SECRET_FILES}=require('./rules');
+const {IS_WIN}=require('./util');
+const {fwd}=require('./paths');
 
 function digest(abs) {
   const s=fs.lstatSync(abs);
   if (!s.isFile() || s.nlink!==1 || s.size>32*1024*1024 || fs.realpathSync(abs)!==abs ||
       SECRET_FILES.some(re=>re.test(abs)) ||
-      /(?:^|\/)\.(?!\/)|(?:password|credential|secret|token|keystore|backup)|\.(?:db\d*|mdb|sqlite\d*|sql|dump|bak|wal|jks|kdbx|der|crt)(?:[-.]|$)/i.test(abs))
+      /(?:^|\/)\.(?!\/)|(?:password|credential|secret|token|keystore|backup)|\.(?:db\d*|mdb|sqlite\d*|sql|dump|bak|wal|jks|kdbx|der|crt)(?:[-.]|$)/i.test(fwd(abs)))
     throw Error('archivo protegido, enlace o tamaño fuera del límite');
   const bytes=fs.readFileSync(abs);
   if (bytes.subarray(0,16).toString().startsWith('SQLite format 3') || require('./secrets').findCodeSecret(bytes.toString()))
@@ -16,11 +18,13 @@ function digest(abs) {
 }
 
 // Solo argumentos literales. Nunca interpretar cadenas de shell, opciones recursivas ni glob.
-function literal(command) {
+// En Windows también la unidad (C:/) y los nombres cortos (RUNNER~1). Con «\» se confirma: su efecto depende del shell.
+function literal(command,win=IS_WIN) {
   if (!/^(rm|unlink) /.test(command) || command.length>4096 || /[\r\n]/.test(command)) return [];
   const rest=command.replace(/^(?:rm(?: +-f)?|unlink) +(?:-- +)?/,'');
   const words=rest.match(/"[^"]*"|'[^']*'|[^ ]+/g)||[];
-  if (!words.length || words.join(" ")!==rest.trim() || !words.every(w=>/^(?:[a-z0-9_./@+-]+|"[a-z0-9_./@+ -]+"|'[a-z0-9_./@+ -]+')$/i.test(w))) return [];
+  const plain=w=>win?w.replace(/^(["']?)[a-z]:\//i,'$1/').replace(/([a-z0-9_-])~\d+(?=[/.]|["']?$)/gi,'$1'):w;
+  if (!words.length || words.join(" ")!==rest.trim() || !words.every(w=>/^(?:[a-z0-9_./@+-]+|"[a-z0-9_./@+ -]+"|'[a-z0-9_./@+ -]+')$/i.test(plain(w)))) return [];
   const files=words.map(w=>w.replace(/^['"]|['"]$/g,''));
   return files.some(f=>f.startsWith('-') || f.split('/').includes('..')) ? [] : files;
 }

@@ -3,9 +3,11 @@ const fs = require('fs');
 const path = require('path');
 const {execFileSync} = require('child_process');
 
+// La variante nativa expande los nombres cortos de Windows (RUNNER~1), que Git siempre devuelve completos.
+const real = f => fs.realpathSync.native(f);
+
 // Las variables de setup son indicios de ubicación, nunca permisos.
 function inspect(root, env = process.env) {
-  const real = f => fs.realpathSync(f);
   const cwd = real(root);
   const clean = {...process.env};
   for (const k of Object.keys(clean)) if (k.startsWith('GIT_')) delete clean[k];
@@ -24,9 +26,11 @@ function restore(root,sessionId) {
   const S=require('./state'),T=require('./trabajo'),E=require('./execution-engine');
   const info=inspect(root);
   const rows=[];
-  for (const s of S.listSessions(info.raiz)) {
-    if (s.danado || s.root!==info.raiz || (sessionId && s.sesion!==sessionId)) continue;
-    const st=T.status(info.raiz,{sesion:s.sesion});
+  const here=dir=>{ try { return real(dir)===info.raiz; } catch { return false; } };
+  // El estado se guarda con la ruta con que se abrió el proyecto, que puede ser un enlace o un nombre corto.
+  for (const s of S.listSessions(root)) {
+    if (s.danado || !here(s.root) || (sessionId && s.sesion!==sessionId)) continue;
+    const st=T.status(root,{sesion:s.sesion});
     if (!st?.trabajo || st.ajeno || st.trabajo.estado==='cerrado' || st.trabajo.congelado?.sesion!==s.sesion) continue;
     const p=E.progress(st);
     const pending=s.pausa || s.sdd==='off' || s.gate.estado!=='aprobado' || s.aprobaciones.pendientes.length;

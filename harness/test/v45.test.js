@@ -49,15 +49,17 @@ test('45 · no se confunde un temporal ajeno con uno creado por la sesión',asyn
   await event(root,edit(f));
   fs.writeFileSync(f,'abc');
   await event(root,edit(f),'post');
-  assert.equal((await shell(root,'rm '+f)).decision,'allow');
+  // En Windows el shell del agente recibe la ruta con «/»: sin comillas, «\» escapa el carácter siguiente.
+  const rm='rm '+f.replace(/\\/g,'/');
+  assert.equal((await shell(root,rm)).decision,'allow');
   fs.writeFileSync(f,'ajeno');
-  assert.equal((await shell(root,'rm '+f)).decision,'ask');
+  assert.equal((await shell(root,rm)).decision,'ask');
 });
 test('45 · contradicciones y bases de datos protegidas',async()=>{
   const root=fixture(),p=plan();
   p.tareas.push({...p.tareas[0],id:'b',eliminar:undefined});
   assert.ok(!T.setPlan(root,p,sel).ok);
-  for(const file of ['datos.sqlite','datos.db','credenciales.key','.env','backup.sql','token.json']) {
+  for(const file of ['datos.sqlite','datos.db','credenciales.key','.env','.oculto','backup.sql','token.json']) {
     const p=plan();
     fs.writeFileSync(path.join(root,file),'dato');
     p.tareas[0].archivos[0]=file;p.tareas[0].eliminar=[file];
@@ -92,6 +94,13 @@ test('45 · Orca recupera el avance del mismo worktree sin heredar permisos',asy
   S.updateState(dir,'s',s=>{s.pausa=true});
   assert.equal(run().sesiones[0].siguiente,null);
   assert.equal(S.readState(root,'s').gate.estado,'inicial');
+});
+test('45 · Orca encuentra la sesión aunque el proyecto se abra por un enlace',()=>{
+  const link=path.join(tmp(),'enlace');
+  fs.symlinkSync(repo(),link,'junction');
+  fixture(false,link);
+  const rows=require('../src/orca').restore(link);
+  assert.deepEqual(rows.map(r=>[r.sesion,r.siguiente]),[['s','a']]);
 });
 test('45 · supervisor reanuda en otro proceso y rechaza cambios de rama o ejecutor',{skip:process.platform==='win32'},async()=>{
   const root=fixture(false,repo()),worker=path.join(tmp(),'worker');
@@ -181,6 +190,13 @@ test('45 · un mensaje de éxito sin ejecución muestra el avance real sin otro 
 test('45 · las rutas contiguas del shell y otro directorio de trabajo no autorizan eliminación',async()=>{
   const root=fixture();
   assert.deepEqual(require('../src/cleanup').literal('rm "a""b"'),[]);
+  const {literal}=require('../src/cleanup');
+  const corta='C:/Users/RUNNER~1/Temp/captura.png';
+  assert.deepEqual(literal('rm '+corta,true),[corta]);
+  assert.deepEqual(literal('rm -f -- "'+corta+'"',true),[corta]);
+  // «~» fuera de un nombre corto, «\» y la unidad en otra posición no son literales. Fuera de Windows, ninguna.
+  for (const cmd of ['rm ~/a','rm ~1/a','rm C:/a~b','rm C:\\a','rm a/C:/b','rm C:a','rm C:/../a']) assert.deepEqual(literal(cmd,true),[],cmd);
+  assert.deepEqual(literal('rm '+corta,false),[]);
   assert.equal((await event(root,{kind:'shell',command:'rm viejo.txt'},'pre',{cwd:tmp()})).decision,'ask');
 });
 test('45 · migra el trabajo antiguo y renueva las evidencias sin volver a implementar',async()=>{
