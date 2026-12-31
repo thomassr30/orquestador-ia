@@ -1,6 +1,6 @@
 {
   "name": "orquestador-sdd",
-  "version": "4.4.0",
+  "version": "4.5.0",
   "description": "Orquestador de agentes SDD con harness por código (hooks) para Claude Code, Codex, OpenCode, Gemini CLI, Cursor y VS Code Copilot",
   "license": "MIT",
   "author": "Thomas Soto (https://github.com/thomassr30)",
@@ -28,7 +28,7 @@
     "update": "node update.js",
     "test": "node harness/test/run.js",
     "test:panel": "node harness/test/panel.browser.js",
-    "test:autonomia": "node --test harness/test/v4.test.js harness/test/v41.test.js harness/test/v42.test.js harness/test/v43.test.js harness/test/v44.test.js",
+    "test:autonomia": "node --test harness/test/v4.test.js harness/test/v41.test.js harness/test/v42.test.js harness/test/v43.test.js harness/test/v44.test.js harness/test/v45.test.js",
     "test:servicio": "node harness/test/integration43.js",
     "test:escala": "node harness/test/scale.js",
     "test:duracion": "node harness/test/duration.js",

@@ -13,7 +13,9 @@ Se instala **una vez** y queda activo en **todos tus proyectos**.
 
 ---
 
-## Empezar con 4.4 en el chat
+## Empezar con 4.5 en el chat
+
+Pide varias capturas en una sola solicitud. Playwright puede usar una pestaña sin mostrar ventanas entre tomas. El plan distingue los archivos a editar de los que se retirarán. [Alcance de los permisos, recuperación en Orca y límites de 4.5](docs/V45.md).
 
 Pide el desarrollo y responde «sí» cuando el asistente te presente el plan. Si una propuesta sigue pendiente en una conversación anterior, escribe «apruebo el plan» en ese mismo chat. Para aprobar no necesitas abrir una terminal.
 
@@ -102,7 +104,7 @@ Para algo trivial no hace falta plan: `cambia el título a "Clientes", directo`.
 
 | | |
 |---|---|
-| **Permisos por código** | Nada de PR ni issues en GitHub/GitLab/Azure Repos, tampoco por MCP (los work items de Azure Boards se escriben con tu confirmación: son tickets, no código). Apruebas el plan una vez y el trabajo corre completo: ni las ediciones, ni los comandos, ni el git normal vuelven a preguntar. Siempre se confirma lo que borra (archivos, datos, git que descarta trabajo) y lo de alto impacto (infraestructura, bases de datos, publicar, configurar servidores MCP). Secretos protegidos y comandos destructivos bloqueados. |
+| **Permisos por código** | Nada de PR ni issues en GitHub/GitLab/Azure Repos, tampoco por MCP (los work items de Azure Boards se escriben con tu confirmación: son tickets, no código). Apruebas el plan una vez y el trabajo corre completo: ni las ediciones, ni los comandos, ni el git normal vuelven a preguntar. Se confirma el borrado fuera de la limpieza autorizada (archivos, datos, git que descarta trabajo) y lo de alto impacto (infraestructura, bases de datos, publicar, configurar servidores MCP). Secretos protegidos y comandos destructivos bloqueados. |
 | **Commits sin firma de IA** | Los mensajes de commit sugeridos van sin `Co-Authored-By: Claude`, `Generated with…` ni `Made-with: Cursor`: si aparecen, el harness pide reescribirlos, y un `git commit` que los trae se bloquea. En Claude Code, además, se desactiva la atribución. |
 | **Plan antes de editar (GATE)** | Las ediciones y los comandos que el harness reconoce como escritura quedan bloqueados hasta que respondas `sí`. Se exceptúa lo que el harness reconoce como consulta, saludo, aprobación o pedido directo. |
 | **Verificación al terminar** | Lint, tipos, tests y reglas propias sobre lo que cambió, también por comandos de shell. Cada control queda aprobado, fallido o **no verificado**; lo que no corrió nunca cuenta como aprobado. Node/TS, Angular y Go automáticos; plantillas para Android, iOS y SCSS. |
@@ -832,7 +834,7 @@ Hay una configuración global en `~/.sdd-orquestador/harness.json` y otra por pr
 | `sensores.comandos` | Comandos propios por sensor; `{archivos}` se reemplaza por los archivos modificados. Vacío = detección automática. |
 | `sensores.timeoutSeg` · `presupuestoSeg` · `maxBloqueos` | Tiempo por comando (240 s) · tiempo total al terminar el turno (600 s) · veces seguidas que se impide terminar (2). Lo que no alcanza a correr queda «no verificado». |
 | `sensores.paralelo` | Proyectos de un espacio con varios repos que se verifican a la vez al terminar el turno (2 por defecto; `1` = uno tras otro). El turno espera al más lento y no a la suma. El presupuesto de tiempo sigue siendo uno solo. `sdd-harness registro` muestra cuánto tardó cada proyecto y control; si tu equipo se queda corto de CPU o memoria con varios Chrome y `ng build` a la vez, baja el valor a `1`. |
-| `permisos` | `permitir`, `preguntar`, `denegar`: prefijos de comando que se suman a las reglas fijas (`*` al final es comodín). `mcpLibres`, `mcpBloquear`: servidores MCP. `porDefecto`: `ask` (por defecto: lo no reconocido lo decide la herramienta) o `deny`. `permitirSecretos`: `true` desactiva el bloqueo de archivos con secretos (no recomendado). `edicionesAutomaticas`: `true` (por defecto) permite sin el diálogo nativo de Claude Code o Copilot las ediciones dentro del proyecto que pasaron todos los controles del harness; `false` deja que la herramienta pregunte según su propio modo. `confirmaciones`: `plan` (por defecto: con el plan aprobado solo se confirma lo que borra y lo de alto impacto, y el git normal no se confirma nunca) o `siempre` (cada acción crítica, también commit y push; el modo `estricto` lo implica). |
+| `permisos` | `permitir`, `preguntar`, `denegar`: prefijos de comando que se suman a las reglas fijas (`*` al final es comodín). `mcpLibres`, `mcpBloquear`: servidores MCP. `porDefecto`: `ask` (por defecto: lo no reconocido lo decide la herramienta) o `deny`. `permitirSecretos`: `true` desactiva el bloqueo de archivos con secretos (no recomendado). `edicionesAutomaticas`: `true` (por defecto) permite sin el diálogo nativo de Claude Code o Copilot las ediciones dentro del proyecto que pasaron todos los controles del harness; `false` deja que la herramienta pregunte según su propio modo. `confirmaciones`: `plan` (por defecto: con el plan aprobado se confirma lo que borra fuera de la limpieza autorizada y lo de alto impacto, y el git normal no se confirma nunca) o `siempre` (cada acción crítica, también commit y push; el modo `estricto` lo implica). |
 | `aprobaciones.vigenciaMin` | Minutos que vale una confirmación en el chat, pendiente o aprobada (30). |
 | `presupuesto` | `modo`: `ahorro` (tope 3 sub-agentes) · `normal` (tope 6) · `libre` (sin tope). `maxSubagentes` fija un tope propio. `maxMinutosPorPedido` y `maxTokensSesion`: `null` = desactivados. |
 | `trabajo.maxIntentosSinProgreso` | Intentos seguidos con el mismo resultado fallido que dejan una tarea bloqueada (3). |

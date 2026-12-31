@@ -1,5 +1,12 @@
 # Cambios
 
+## 4.5.0 · Sin publicar
+
+- Capturas en lote con Playwright MCP sin ventanas y limpieza limitada al plan aprobado.
+- Recuperación de sesiones en Orca, supervisor opcional en macOS y renovación de verificaciones históricas.
+- Selección por coste observado, controles móviles y reparación de CI con autorización por rama.
+- [Guía y límites de la versión](docs/V45.md).
+
 ## 4.4.0 · Sin publicar
 
 - Selección de controles por repositorio, revisión previa y recuperación de controles ausentes.
