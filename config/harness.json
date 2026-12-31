@@ -75,6 +75,8 @@
   "autonomia": "autonomo",
   "trabajo": {
     "maxPasos": 25,
+    "inactividad": 0,
+    "paralelos": 1,
     "segundosPorPaso": 600,
     "segundos": 1800,
     "maxIntentosSinProgreso": 3,

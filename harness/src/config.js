@@ -30,7 +30,7 @@ const DEFAULTS = {
   // maxIntentosSinProgreso: intentos seguidos con el mismo resultado que dejan una tarea bloqueada.
   // aceptarEnChat: un «acepto» del usuario en el chat acepta el trabajo cuando solo faltan criterios manuales.
   autonomia: 'autonomo',
-  trabajo: { segundosPorPaso: 600, maxPasos: 25, segundos: 1800, maxIntentosSinProgreso: 3, aceptarEnChat: true },
+  trabajo: { inactividad: 0, paralelos: 1, segundosPorPaso: 600, maxPasos: 25, segundos: 1800, maxIntentosSinProgreso: 3, aceptarEnChat: true },
   reglas: [], // reglas propias: [{ nombre, archivos, prohibido (regex) | noImportar | nombreArchivo | maxLineas, mensaje, excepto }]
   deshacer: { activo: true, maxPuntos: 30, excluir: [] }, // puntos de restauración antes de cada turno que modifica archivos
   seguridad: { contenidoExterno: true, secretosEnCodigo: true }, // envío de datos tras leer contenido externo · secretos en ediciones

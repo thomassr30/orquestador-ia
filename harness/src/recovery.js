@@ -14,8 +14,9 @@ function analyze(task) {
     [/inactividad|estancado/i,'inactividad','Reduce el paso y emite avances periódicos.'],
     [/contradic|incompatible|conflicto de requisitos/i,'contrato','Aplica las excepciones explícitas del operador dentro del alcance aprobado. Conserva los demás requisitos.'],
     [/EADDRINUSE/i,'puerto','Usa un puerto local libre y actualiza la URL de prueba.'],
+    [/ENOTFOUND|network is unreachable|offline/i,'transitorio','Espera la reconexión y vuelve a comprobar el servicio.'],
     [/MODULE_NOT_FOUND|cannot find module|not found|ENOENT/i,'dependencia','Comprueba rutas, entorno y dependencias autorizadas.'],
-    [/SQLITE_BUSY|ECONNRESET|EAI_AGAIN|\b(?:429|503)\b|ETIMEDOUT|timeout|excedi[oó]|tiempo/i,'transitorio','Comprueba disponibilidad y ejecuta primero la prueba aislada.'],
+    [/SQLITE_BUSY|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN|\b(?:429|503)\b|ETIMEDOUT|timeout|excedi[oó]|tiempo/i,'transitorio','Comprueba disponibilidad y ejecuta primero la prueba aislada.'],
     [/assert|test|prueba/i,'regresion','Contrasta el resultado con el contrato y reproduce el caso mínimo.']
   ];
   const [,tipo,advice] = rules.find(([re]) => re.test(reason)) || [null,'implementacion',''];

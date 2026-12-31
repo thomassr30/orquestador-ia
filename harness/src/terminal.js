@@ -7,7 +7,7 @@ const { loadConfig } = require('./config');
 
 const options = [
   ['--pasos','maxPasos',1000], ['--segundos','segundos',86400], ['--por-paso','segundosPorPaso',86400],
-  ['--intentos','maxIntentosSinProgreso',20]
+  ['--intentos','maxIntentosSinProgreso',20], ['--inactividad','inactividad',86400], ['--paralelos','paralelos',8]
 ];
 
 function configure(root, opt, apply) {
@@ -22,6 +22,7 @@ function configure(root, opt, apply) {
   for (const [flag,key,max] of options) {
     const val = opt(flag);
     if (val === undefined) continue;
+    if (flag==='--inactividad' && val==='0') { limits[key]=0; continue; }
     if (!/^[1-9]\d*$/.test(val) || Number(val)>max) throw Error(flag + ' admite enteros de 1 a ' + max);
     limits[key] = Number(val);
   }

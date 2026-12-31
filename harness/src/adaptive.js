@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const S = require('./state');
+const experience=require('./experience');
 const { SDD_HOME } = require('./paths');
 const { route } = require('./recovery');
 
@@ -9,9 +10,13 @@ const { route } = require('./recovery');
 // modelos y ejecutables de un proyecto no viajan a otro.
 const file = path.join(SDD_HOME,'rendimiento-modelos.json');
 function history() {
-  try { return JSON.parse(fs.readFileSync(file,'utf8')); } catch { return {}; }
+  try {
+    const data=JSON.parse(fs.readFileSync(file,'utf8'));
+    return data && typeof data==='object' && !Array.isArray(data) ? data : {};
+  } catch { return {}; }
 }
-function record(agent, ok) {
+function record(agent, ok, ms) {
+  experience.measure(agent,ok,ms);
   if (!agent.learn) return;
   try {
     S.withLock(file, () => {
@@ -26,14 +31,26 @@ function record(agent, ok) {
 function choose(task, worker, options) {
   const agent = route(task, worker, options);
   const group = task.depende.length > 1 || task.archivos.length > 2 || task.requisitos.length > 1 ? 'integracion' : 'simple';
-  if (agent.nombre !== 'principal' || (!options.fast && !options.deep)) return agent;
+  if (agent.nombre !== 'principal' || options.roles?.has(task.responsable) || (!options.fast && !options.deep)) return agent;
   const stats = options.learn ? history() : {};
   const simple = stats[group+'-rapido'];
   const deep = stats[group+'-profundo'];
   const rate = x => (x.ok+1)/(x.total+2);
-  const preferDeep = agent.failures || options.round > 1 ||
-    (simple?.total >= 3 && deep?.total >= 3 ? rate(deep)>rate(simple) :
-      group==='integracion' || (simple?.total >= 3 && rate(simple)<0.6));
+  let preferDeep = group==='integracion';
+  if (simple?.total>=3 && deep?.total>=3) {
+    const data=experience.read();
+    const a=experience.score(data[group+'-rapido'],rate(simple),options.fastCost ?? 0);
+    const b=experience.score(data[group+'-profundo'],rate(deep),options.deepCost ?? 0);
+    if (a!==b) preferDeep=b>a;
+  } else if (simple?.total>=3 && rate(simple)<0.6) preferDeep=true;
+  if (agent.failures || options.round>1) {
+    preferDeep=true;
+    if (agent.failures && options.learn && !options.round) {
+      const data=experience.read();
+      const successes=level=>data[group+'-'+level]?.causas?.[agent.tipo]||0;
+      if (successes('rapido')>=3 && successes('rapido')>successes('profundo')) preferDeep=false;
+    }
+  }
   const level = preferDeep ? 'profundo' : 'rapido';
   const command = preferDeep ? options.deep : options.fast;
   return command ? {...agent, group, level, learn:options.learn, command, nombre:level} : agent;

@@ -58,7 +58,7 @@ function cleanOutput(s) {
  * Ejecuta un comando en el shell del sistema (cmd en Windows, sh en macOS/Linux).
  * @returns {Promise<{code:number, output:string, ms:number, timedOut:boolean}>}
  */
-function runShell(command, { cwd, timeoutMs = 120000, env = {}, input, idleMs = 0 } = {}) {
+function runShell(command, { cwd, timeoutMs = 120000, env = {}, input, activity, idleMs = 0 } = {}) {
   return new Promise(resolve => {
     const started = Date.now();
     let done = false;
@@ -67,7 +67,7 @@ function runShell(command, { cwd, timeoutMs = 120000, env = {}, input, idleMs = 
     try {
       child = spawn(command, {
         cwd, shell: true, windowsHide: true, detached: !IS_WIN, stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-        env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', npm_config_color: 'false', GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', ...env },
+        env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', npm_config_color: 'false', GIT_PAGER: 'cat', PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', ...env, NODE_TEST_CONTEXT:undefined },
       });
     } catch (e) { finish({ code: -1, output: e.message, timedOut: false }); return; }
     if (child.pid) LIVE.add(child.pid);
@@ -79,12 +79,25 @@ function runShell(command, { cwd, timeoutMs = 120000, env = {}, input, idleMs = 
     let timedOut = false, stalled = false;
     const stop = () => { if (!timedOut) { timedOut = true; killTree(child.pid); } };
     const timer = setTimeout(stop, timeoutMs);
-    const idle = idleMs > 0 && idleMs < timeoutMs ? setTimeout(() => { stalled=true; stop(); },idleMs) : null;
-    const receive = d => { buf.push(d); if (!timedOut && !done) idle?.refresh(); };
+    // Si también se suspendió el supervisor, dejar que el sistema entregue
+    // la salida acumulada antes de clasificar el proceso como inactivo.
+    const period = Math.min(5000,Math.max(20,Math.floor(idleMs/4)));
+    let lastOutput = Date.now(), checked = lastOutput;
+    let marker=activity?.();
+    const idle = idleMs > 0 && idleMs < timeoutMs ? setInterval(() => {
+      const now = Date.now();
+      const delayed = now-checked > period*3;
+      checked = now;
+      const current=activity?.();
+      if (delayed || current!==marker) lastOutput = now;
+      marker=current;
+      if (!timedOut && now-lastOutput >= idleMs) { stalled=true; stop(); }
+    },period) : null;
+    const receive = d => { buf.push(d); lastOutput=Date.now(); };
     child.stdout.on('data',receive);
     child.stderr.on('data',receive);
-    child.on('error', e => { clearTimeout(idle); clearTimeout(timer); LIVE.delete(child.pid); finish({ code: -1, output: `${buf.text()}\n${e.message}`, timedOut }); });
-    child.on('close', code => { clearTimeout(idle); clearTimeout(timer); LIVE.delete(child.pid); finish({ code: code ?? -1, output: cleanOutput(buf.text()), timedOut, stalled }); });
+    child.on('error', e => { clearInterval(idle); clearTimeout(timer); LIVE.delete(child.pid); finish({ code: -1, output: `${buf.text()}\n${e.message}`, timedOut }); });
+    child.on('close', code => { clearInterval(idle); clearTimeout(timer); LIVE.delete(child.pid); finish({ code: code ?? -1, output: cleanOutput(buf.text()), timedOut, stalled }); });
   });
 }
 
