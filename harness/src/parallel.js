@@ -111,7 +111,7 @@ function isolate(root,task,files=inventory(root,[task])) {
   }
   if (common===root) return copyTree(root,task,files);
   const local=f=>relPosix(common,path.resolve(root,f));
-  const copy=copyTree(common,{...task,archivos:task.archivos.map(local)},new Set([...files].map(local)));
+  const copy=copyTree(common,{...task,archivos:task.archivos.map(local),eliminar:task.eliminar?.map(local),originales:Object.fromEntries((task.eliminar||[]).map(f=>[local(f),task.originales[f]]))},new Set([...files].map(local)));
   try {
     const dir=safe(copy.dir,relPosix(common,root));
     fs.mkdirSync(dir,{recursive:true});
@@ -144,12 +144,18 @@ function copyTree(root,task,files) {
           continue;
         }
         const content=same(old,current)?next:reconcile(old,current,next,f);
-        if (!next) throw Error('Borrado en paralelo omitido en '+f);
+        if (!next) {
+          if (!task.eliminar?.includes(f) || !same(old,current) || require('./cleanup').digest(dst)!==task.originales[f])
+            throw Error('Borrado en paralelo omitido en '+f);
+          changes.push([null,dst,f,current]);
+          continue;
+        }
         changes.push([content,dst,f,current,fs.statSync(src).mode & 0o777]);
       }
       for (const [content,dst,f,old,mode] of changes) {
         fs.mkdirSync(path.dirname(dst),{recursive:true});
         if (!same(old,read(safe(root,f)))) throw Error('Edición concurrente en '+f);
+        if (content===null) { fs.unlinkSync(dst); continue; }
         fs.writeFileSync(dst,content,{flag:old===null?'wx':'w',mode});
       }
       return changes.map(c=>c[2]);

@@ -221,6 +221,27 @@ function normalizePlan(p, { root = null, sinBase = '' } = {}) {
     for (const r of rs) if (!reqIds.has(r)) errores.push(`${id}: el requisito ${r} no existe`);
     return { id, titulo: redact(String(x.titulo || '')).slice(0, 200), requisitos: rs, depende: (Array.isArray(x.depende) ? x.depende : []).map(String), archivos: (Array.isArray(x.archivos) ? x.archivos : []).map(f => String(f).replace(/\\/g, '/')), responsable: x.responsable ? String(x.responsable) : null };
   });
+  for (const [i,x] of tareas.entries()) {
+    const del=tasks[i].eliminar;
+    if (del===undefined) continue;
+    if (!Array.isArray(del) || !del.length || del.some(f=>!x.archivos.includes(f))) {
+      errores.push(x.id+' · eliminar requiere una lista de archivos exactos de la tarea');
+      continue;
+    }
+    x.eliminar=[...new Set(del)];
+    if (root) try {
+      Projects.groups(root,x.eliminar);
+      x.originales=Object.fromEntries(x.eliminar.map(f=>[f,require('./cleanup').digest(path.resolve(root,f))]));
+    } catch(e) { errores.push(x.id+' · borrado fuera de alcance o sensible: '+e.message); }
+  }
+  const owners=new Map();
+  for (const x of tareas) for (const f of x.archivos) {
+    const key=path.resolve(root||'.',f);
+    const prev=owners.get(key);
+    const del=x.eliminar?.includes(f);
+    if (prev && (prev.del || del)) errores.push('Conflicto de borrado entre '+prev.id+' y '+x.id+' en '+f);
+    owners.set(key,{id:x.id,del});
+  }
   // Evidencia reproducible por tarea visual, congelada junto con el plan.
   for (const [i, x] of tareas.entries()) {
     if (!tasks[i].ui && !x.archivos.some(quality.isUI)) continue;
@@ -260,17 +281,35 @@ function normalizePlan(p, { root = null, sinBase = '' } = {}) {
 }
 
 /** Huella de lo que el usuario aprueba: requisitos, criterios y tareas (no los estados). */
-const planHash = t => shortHash(canonical({ o: t.objetivo, a: t.alcance, r: t.requisitos, t: t.tareas.map(x => ({ id: x.id, r: x.requisitos, d: x.depende, f: x.archivos })) }));
+const planHash = t => shortHash(canonical({ o: t.objetivo, a: t.alcance, r: t.requisitos, t: t.tareas.map(x => ({ id: x.id, r: x.requisitos, d: x.depende, f: x.archivos, ...(x.eliminar ? {eliminar:x.eliminar,originales:x.originales} : {}) })) }));
 
 /**
  * Registra el plan. Antes de la aprobación lo reemplaza; ya aprobado, queda como PROPUESTA hasta que el usuario
  * vuelva a aprobar (así el agente no puede cambiar ni rebajar los criterios aprobados por su cuenta).
  */
 function setPlan(root, raw, { sesion, sinBase = '', trabajo } = {}) {
+  // Repara referencias inequívocas y elimina duplicados antes de solicitar aprobación.
+  const fixes=[];
+  if (Array.isArray(raw?.tareas) && Array.isArray(raw?.requisitos)) {
+    const unique=(values,items)=>{
+      if (!Array.isArray(values)) return values;
+      const result=new Set();
+      for (const v of values) {
+        const ids=items.map(x=>x.id).filter(id=>id && String(id).toLowerCase()===String(v).trim().toLowerCase());
+        const value=ids.length===1?ids[0]:v;
+        if (value!==v || result.has(value)) fixes.push('Referencia normalizada · '+value);
+        result.add(value);
+      }
+      return [...result];
+    };
+    raw={...raw,tareas:raw.tareas.map(x=>({...x,depende:unique(x.depende,raw.tareas),requisitos:unique(x.requisitos,raw.requisitos)}))};
+  }
   const { plan, errores } = normalizePlan(raw, { root, sinBase });
   if (errores.length) return { ok: false, errores };
   const {avisos,errores:invalidos}=Projects.inspect(root,plan,{bind:true});
   if (invalidos.length) return {ok:false,errores:invalidos};
+  for (const x of plan.tareas) if (x.eliminar) avisos.push(x.id+' · eliminación prevista: '+x.eliminar.join(', '));
+  avisos.push(...fixes);
   plan.avisos=avisos;
   return update(root, t => {
     if (t && t.congelado && t.estado !== 'cerrado') {
@@ -564,11 +603,11 @@ async function verifyTask(root, id, { cfg, sesion, excepciones = [], cambios = [
       if (results.length) evs.push({tipo:'sensores',repositorio:g.repo,recibo:run.recibo,
         estado:combinar(results,{excepciones,huella}).estado,resumen:results.map(({nombre,modulo,estado})=>({nombre,modulo,estado}))});
     }
-    if (!evs.length || archivos.some(f=>!CODE_EXT.test(f) || !fs.existsSync(path.resolve(root,f)))) {
-      const faltan = archivos.filter(f => !fs.existsSync(path.resolve(root, f)));
+    if (x0.eliminar || !evs.length || archivos.some(f=>!CODE_EXT.test(f) || !fs.existsSync(path.resolve(root,f)))) {
+      const faltan = archivos.filter(f => x0.eliminar?.includes(f) ? !!fs.lstatSync(path.resolve(root,f),{throwIfNoEntry:false}) : !fs.existsSync(path.resolve(root, f)));
       const estado = faltan.length ? 'fallido' : 'aprobado';
-      controles.push({ nombre: 'archivos', estado, obligatorio: true, motivo: faltan.length ? `no existen: ${faltan.join(', ')}` : '', firma: faltan.length ? shortHash(faltan.sort().join('|')) : undefined });
-      evs.push({ tipo: 'archivos', estado, motivo: faltan.length ? `no existen: ${faltan.join(', ')}` : `${archivos.length} archivo(s) presentes` });
+      controles.push({ nombre: 'archivos', estado, obligatorio: true, motivo: faltan.length ? `estado de archivo incorrecto: ${faltan.join(', ')}` : '', firma: faltan.length ? shortHash(faltan.sort().join('|')) : undefined });
+      evs.push({ tipo: 'archivos', estado, motivo: faltan.length ? `estado de archivo incorrecto: ${faltan.join(', ')}` : `${archivos.length} archivo(s) conforme al plan` });
     }
     // Los criterios manuales de la tarea se revisan siempre, tenga o no código.
     for (const c of crits.filter(k => k.manual)) {
@@ -628,7 +667,7 @@ function recordRun(root, { sesion, sensores, archivos, cfg, trabajo: tid }) {
   const limit = Number(((cfg || {}).trabajo || {}).maxIntentosSinProgreso) || 3;
   const notes = [];
   update(root, t => {
-    const ev = { id: `EV-${newId()}`, tipo: 'sensores', estado: sensores.estado, resumen: (sensores.resumen || []).map(r => ({ nombre: r.nombre, modulo: r.modulo, estado: r.estado })), huella: fingerprint(root, archivos), archivos, en: now(), sesion, origen: 'fin de turno' };
+    const ev = { id: `EV-${newId()}`, tipo: 'sensores', estado: sensores.estado, resumen: (sensores.resumen || []).map(r => ({ nombre: r.nombre, modulo: r.modulo, estado: r.estado })), huella: fingerprint(root, archivos), archivos, ambito:Projects.scope(root,archivos), en: now(), sesion, origen: 'fin de turno' };
     t.evidencias.push(ev);
     pruneEvidence(t);
     const owners = t.tareas.filter(y => y.estado === 'en_curso' && y.archivos.some(f => archivos.includes(f)));

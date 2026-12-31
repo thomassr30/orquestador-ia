@@ -50,7 +50,8 @@ function scope(root,files) {
 function matches(root,ev) {
   try {
     const actual=scope(root,ev.archivos);
-    return ev.ambito ? JSON.stringify(actual)===JSON.stringify(ev.ambito) : actual.repos.every(r=>r==='.');
+    // La evidencia histórica sin configuración ni raíz comprobable se renueva una vez.
+    return !!ev.ambito && JSON.stringify(actual)===JSON.stringify(ev.ambito);
   } catch {return false;}
 }
 
