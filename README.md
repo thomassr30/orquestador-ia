@@ -13,11 +13,19 @@ Se instala **una vez** y queda activo en **todos tus proyectos**.
 
 ---
 
-## Empezar con 4.1 desde la terminal
+## Empezar con 4.4 en el chat
 
-Consulta `sdd proyectos` y `sdd siguiente` para retomar el trabajo. Con un plan aprobado puedes asignar agentes por rol, recuperar tareas y validar la entrega. Usa `sdd configurar` para ver los límites activos y `sdd metricas` para revisar las interrupciones.
+Pide el desarrollo y responde «sí» cuando el asistente te presente el plan. Si una propuesta sigue pendiente en una conversación anterior, escribe «apruebo el plan» en ese mismo chat. Para aprobar no necesitas abrir una terminal.
 
-[Guía de la versión 4.1](docs/V41.md) · [Guía de la versión 4.0](docs/V4.md) · [Ejecución fuera del chat](docs/V4.md#ejecución-fuera-del-chat) · [Entrega con autorización](docs/V4.md#entrega)
+Puedes decir «¿cuánto falta?», «pausa el trabajo» y «reanuda el trabajo». En Orca IDE usa Claude Code o Codex con los hooks activos en la copia de Git correspondiente. [Configuración de Orca y continuidad](docs/V43.md).
+
+Puedes aceptar un criterio concreto con «acepto CA-04» y seguir trabajando en los demás proyectos. [Verificación por repositorio y aceptación funcional en 4.4](docs/V44.md).
+
+### Opciones de terminal
+
+Consulta `sdd monitor`, `sdd proyectos` y `sdd siguiente` para retomar el trabajo. Con un plan aprobado puedes asignar agentes por rol, recuperar tareas y validar la entrega. Usa `sdd configurar` para ver los límites activos y `sdd metricas` para revisar las interrupciones.
+
+[Guía de la versión 4.2](docs/V42.md) · [Guía de la versión 4.1](docs/V41.md) · [Guía de la versión 4.0](docs/V4.md) · [Ejecución fuera del chat](docs/V4.md#ejecución-fuera-del-chat) · [Entrega con autorización](docs/V4.md#entrega)
 
 ## Índice
 

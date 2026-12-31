@@ -1,5 +1,29 @@
 # Cambios
 
+## 4.4.0 · Sin publicar
+
+- Selección de controles por repositorio, revisión previa y recuperación de controles ausentes.
+- Evidencia vigente por tarea y repositorio con reutilización limitada de sensores externos a la tarea.
+- Aceptación individual por chat y avance técnico independiente de la revisión manual.
+- [Uso y límites](docs/V44.md).
+
+## 4.3.0 · Sin publicar
+
+- Integración de Orca IDE con worktrees, Claude Code y Codex.
+- Consultas de avance y pausa por chat, recuperación de sesiones, actividad de archivos y reintentos de red.
+- Búsqueda de decisiones, coste relativo y estadísticas de recuperación.
+- Integración de cambios concurrentes, reparación local de fallos remotos y control de CI pendiente.
+- [Configuración y pruebas](docs/V43.md).
+
+## 4.2.0 · Sin publicar
+
+- El chat registra la aprobación de una propuesta aunque el permiso anterior siga aprobado. Un cambio de versión invalida la respuesta a la pregunta anterior.
+- Ejecución paralela en copias temporales con asignación por dependencias y control de inactividad.
+- Selección de ejecutores por complejidad, estadísticas opcionales entre proyectos y compactación de criterios.
+- Monitor interactivo de terminal, selección de sesión y reconocimiento de incidencias del plan.
+- Reparación de CI en hasta tres rondas, excepciones explícitas del contrato y verificación de GitHub Actions por ejecución.
+- [Uso, pruebas de escala y duración](docs/V42.md).
+
 ## 4.1.0 · Sin publicar
 
 - Contexto del plan aprobado y asignación por rol con agente de respaldo.
