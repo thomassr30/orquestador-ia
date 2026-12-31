@@ -1,8 +1,8 @@
 'use strict';
 // Política de permisos aplicada POR CÓDIGO (no por instrucciones al modelo).
 // Precedencia: deny > ask > allow. "critical" marca lo que el usuario debe confirmar, y "plan" lo que además queda
-// confirmado con el plan aprobado (dependencias, escribir en sus carpetas): sin plan se pregunta, con plan no. Lo que
-// borra y lo de alto impacto (infraestructura, publicar, configuración del agente) nunca lleva "plan": siempre pregunta.
+// confirmado con el plan aprobado (dependencias, escribir en sus carpetas): sin plan se pregunta, con plan no. La limpieza validada se resuelve en core.js. Lo
+// de alto impacto (infraestructura, publicar, configuración del agente) nunca lleva "plan": siempre pregunta.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -345,7 +345,7 @@ function segmentRule(seg, extra) {
   if (/^(sudo|runas|doas|su)\b/.test(norm)) return { decision: 'ask', critical: true, reason: 'requiere privilegios elevados' };
   if (matchesAny(norm, R.INFRA_ASK)) return { decision: 'ask', critical: true, reason: 'comando contra infraestructura, bases de datos o entornos reales (decisión crítica)' };
   if (R.DB_DESTRUCTIVE.some(re => re.test(norm))) return { decision: 'ask', critical: true, reason: 'borra, reinicia o revierte datos de una base de datos (decisión crítica). Explica al usuario qué base y qué datos se pierden antes de confirmar' };
-  if (matchesAny(norm, R.DELETE_ASK) || (INLINE_CODE.test(norm) && R.DELETE_CODE.test(seg))) return { decision: 'ask', critical: true, reason: 'borra archivos o datos (decisión crítica)' };
+  if (matchesAny(norm, R.DELETE_ASK) || (INLINE_CODE.test(norm) && R.DELETE_CODE.test(seg))) return { decision: 'ask', critical: true, borrado:true, reason: 'borra archivos o datos (decisión crítica)' };
   if (matchesAny(norm, R.DEPS_ASK)) return { decision: 'ask', critical: true, plan: true, reason: 'agrega o modifica dependencias (decisión crítica)' };
   if (redirects(seg)) return { decision: 'ask', reason: 'redirige la salida a un archivo (escritura)' };
   if (isGit) return { decision: 'allow' }; // lo que escribe ya lo decidió classifyGit

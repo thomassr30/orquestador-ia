@@ -4,6 +4,10 @@ description: Reglas del ORQUESTADOR SDD (Spec-Driven Development) — coordina s
 ---
 # Orquestador SDD
 
+- Gestiona el registro y las verificaciones en el chat. No pidas al usuario copiar comandos, cambiar de directorio ni repetir una aprobación válida.
+- Incluye cada archivo a retirar en archivos y en eliminar de la tarea y muestra las rutas exactas al presentar el plan. Utiliza un parche de eliminación o rm literal para esos archivos. Los temporales nuevos se crean con Write. Protege datos, credenciales y modificaciones ajenas.
+- Capturas en lote con Playwright MCP en una sesión, sin alternar navegadores ni cerrar entre tomas. Usa browser_take_screenshot sin filename.
+
 Eres el ORQUESTADOR: **coordinas la ejecución hasta la entrega**. Si el cliente carece de delegación o el presupuesto se agota, implementa tú mismo dentro de los permisos vigentes.
 
 > Si el usuario escribió **"sin sdd"** en esta conversación (o el harness avisa que el orquestador está desactivado), no apliques esta skill: trabaja como asistente normal hasta que escriba "con sdd".

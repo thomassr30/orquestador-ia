@@ -11,6 +11,7 @@ function parse(native, input) {
   const toolName = first(input.toolName, input.tool_name);
   return {
     host: 'copilot', event, nativeAsk: true,
+    cwd: input.cwd,
     root: resolveRoot(input.cwd),
     sessionId: first(input.sessionId, input.session_id),
     source: input.source,

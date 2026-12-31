@@ -29,8 +29,8 @@ function codex(home) {
     SessionStart: [{ matcher: 'startup|resume|clear|compact', hooks: [h('SessionStart', 15)] }],
     UserPromptSubmit: [{ hooks: [h('UserPromptSubmit', 10)] }],
     PreToolUse: [{ matcher: 'Bash|apply_patch|Edit|Write|spawn_agent|Agent|web_search|web_fetch|mcp__.*', hooks: [h('PreToolUse', 15, { statusMessage: 'Harness SDD: revisando permisos' })] }],
-    // Solo ediciones: una edición validada no muestra el diálogo de Codex (comandos y MCP siguen preguntando)
-    PermissionRequest: [{ matcher: 'apply_patch|Edit|Write', hooks: [h('PermissionRequest', 15)] }],
+    // Solo ediciones y capturas validadas por el núcleo
+    PermissionRequest: [{ matcher: 'apply_patch|Edit|Write|mcp__playwright__browser_.*', hooks: [h('PermissionRequest', 15)] }],
     PostToolUse: [{ matcher: 'apply_patch|Edit|Write', hooks: [h('PostToolUse', 30)] }],
     Stop: [{ hooks: [h('Stop', 900, { statusMessage: STOP_MSG })] }],
     PreCompact: [{ hooks: [h('PreCompact', 15)] }],

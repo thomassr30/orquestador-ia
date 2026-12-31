@@ -31,6 +31,7 @@ function parse(native, input) {
   if ((event === 'pre' || event === 'post') && !tool) return null;
   return {
     host: 'cursor', event, nativeAsk: false,
+    cwd: input.cwd,
     root: resolveRoot(Array.isArray(input.workspace_roots) ? input.workspace_roots[0] : null, input.cwd),
     sessionId: first(input.conversation_id, input.session_id),
     prompt: input.prompt,

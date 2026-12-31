@@ -11,6 +11,7 @@ function parse(native, input) {
   return {
     host: 'codex', event, nativeAsk: false, canRewrite: true, toolInput: input.tool_input,
     root: resolveRoot(input.cwd),
+    cwd: input.tool_input?.workdir || input.cwd,
     sessionId: input.session_id,
     source: input.source,
     prompt: input.prompt,

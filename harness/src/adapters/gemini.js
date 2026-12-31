@@ -11,6 +11,7 @@ function parse(native, input, env) {
   return {
     host: 'gemini', event, nativeAsk: false, canRewrite: true,
     reinjectOnPrompt: true, // tras comprimir, Gemini no emite SessionStart: la memoria se reinyecta en el siguiente mensaje
+    cwd: input.cwd,
     root: resolveRoot(env.GEMINI_PROJECT_DIR, env.CLAUDE_PROJECT_DIR, input.cwd),
     sessionId: input.session_id || env.GEMINI_SESSION_ID,
     source: input.source,

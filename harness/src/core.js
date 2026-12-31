@@ -13,6 +13,8 @@ const Engine = require('./execution-engine');
 const { runSensors, summarize, quickCheck } = require('./sensors');
 const memory = require('./memory');
 const { findSecret } = require('./secrets');
+const Cleanup=require('./cleanup');
+const Captures=require('./captures');
 const { classifyMcp } = require('./mcp');
 const { isCompactable } = require('./output');
 const { sessionUsage } = require('./usage');
@@ -121,7 +123,7 @@ function contextFor(ev, st, source, ws = spaceOf(ev)) {
   // El estado verificable del trabajo va junto a la memoria: tras compactar, la sesión sabe qué falta y por qué
   let work = '';
   try { work = T.summary(ev.root, { sesion: ev.sessionId }); } catch { work = ''; }
-  const location = require('./orca').context(ev.root);
+  const location = require('./orca').context(ev.root,ev.sessionId);
   return [location && tag(location), mem, work && tag(work)].filter(Boolean).join('\n\n');
 }
 
@@ -223,6 +225,7 @@ function onPrompt(ev) {
   if (/^\[harness\]/.test(said)) return null;
   const cfg = loadConfig(ev.root);
   let notes = [];
+  if (/captur|pantallazo|screenshot|playwright|navegador/i.test(said)) notes.push(Captures.guidance);
   const command = require('./chat-control').control(ev,cfg);
   if (command) return {context:tag(command)};
   let compacted = false;
@@ -412,18 +415,22 @@ function onPre(ev) {
     if (!gate.workApproved(st, cfg)) gateBlock(); // el «sí» puede estar solo en la conversación guardada
     return gate.workApproved(st, cfg);
   };
+  const automatic=!strict(cfg) && cfg.permisos.confirmaciones!=='siempre' && st.sdd!=='off';
+  const cleanup=file=>automatic && Cleanup.covered(ev,st,policy,file);
   if (t.kind === 'shell' && t.command) {
     const r = policy.checkCommand(t.command);
+    const files=Cleanup.literal(t.command);
+    const planned=files.length && r.borrado && files.every(cleanup);
     const target = r.decision !== 'deny' && tainted && exfilTarget(t.command);
     const writes = mayWrite(t.command);
     const sec = r.decision !== 'deny' && writes && seg.secretosEnCodigo !== false && findCodeSecret(t.command);
     if (r.decision === 'deny') out = deny(r.reason);
     else if (sec) out = deny(`secreto en un comando que escribe archivos (${sec}): no escribas claves ni tokens en el proyecto, tampoco por comandos. Léelo de una variable de entorno o del gestor de secretos.`);
     else if (target) out = criticalDecision(ev, cfg, A.forCommand(ev, t.command), leakReason(target));
-    else if (r.critical && !(r.plan && approved())) out = criticalDecision(ev, cfg, A.forCommand(ev, t.command), r.reason);
+    else if (r.critical && !planned && !(r.plan && approved())) out = criticalDecision(ev, cfg, A.forCommand(ev, t.command), r.reason);
     else {
       // Antes de la aprobación se explora libremente: solo se frenan los comandos que pueden escribir archivos
-      const g = r.decision !== 'allow' && writes && gateBlock();
+      const g = !planned && r.decision !== 'allow' && writes && gateBlock();
       if (g) out = deny(`${g} Mientras tanto puedes leer, buscar, inspeccionar y correr tests o lint; lo que se frena es modificar archivos.`);
       // Modo estricto: lo que la política no reconoce como seguro también se confirma
       else if (r.decision === 'ask' && strict(cfg)) out = criticalDecision(ev, cfg, A.forCommand(ev, t.command), `${r.reason || 'comando no reconocido como seguro'} (modo estricto)`);
@@ -439,18 +446,17 @@ function onPre(ev) {
     }
     // Si el harness no opina, un cliente con diálogo propio pregunta por cada comando que no conoce y el trabajo se
     // detiene a mitad del plan. Las reglas deny y ask del cliente siguen valiendo.
-    if (!out && ev.nativeAsk && (approved() || (r.decision === 'allow' && r.git))) {
+    if (!out && ev.nativeAsk && (planned || approved() || (r.decision === 'allow' && r.git))) {
       return { decision: 'allow', reason: tag(r.git ? 'git sin confirmación (no borra ni descarta trabajo)' : 'cubierto por el plan aprobado') };
     }
     return out;
   }
   if (t.kind === 'edit') {
-    // Borrar un archivo existente por parche o herramienta de edición recibe el mismo trato que «rm»: confirmación
-    // crítica por archivo. Antes un «*** Delete File» pasaba como una edición más.
+    // Los parches y rm comparten el alcance de limpieza de esta sesión.
     for (const p of t.deletes || []) {
       const r = policy.checkPath(p, 'write');
       if (r.decision === 'deny') return deny(r.reason);
-      if (!fs.existsSync(r.abs) || r.temporal || r.memoriaAgente) continue;
+      if (!fs.lstatSync(r.abs,{throwIfNoEntry:false}) || cleanup(p)) continue;
       const rel = r.inside ? r.rel : r.abs;
       const d = criticalDecision(ev, cfg, A.forEdit(ev, `borrar ${rel}`, []), `borra ${rel} (decisión crítica, igual que rm)`);
       if (d) { logEv(ev, { evento: 'edición', decision: d.decision, detalle: `borrar ${rel}` }); return d; }
@@ -485,6 +491,9 @@ function onPre(ev) {
         return out;
       }
     }
+    // Solo atribuir temporales nuevos tras recibir PostToolUse de la misma sesión.
+    const temp=(t.paths||[]).map(p=>policy.checkPath(p,'write')).filter(p=>p.temporal && !fs.lstatSync(p.abs,{throwIfNoEntry:false}));
+    if (temp.length && !out) S.updateState(ev.root,ev.sessionId,s=>{s.tempNuevos=temp.map(p=>p.abs);});
     for (const p of t.paths || []) checkpoint(ev, S.readState(ev.root, ev.sessionId), cfg, path.resolve(ev.root, p), ws);
     // Edición que pasó todos los controles: sin el diálogo nativo de la herramienta (que preguntaría por cada archivo).
     // Las reglas deny/ask del propio cliente siguen valiendo; se apaga con permisos.edicionesAutomaticas: false.
@@ -512,6 +521,8 @@ function onPre(ev) {
     const r = classifyMcp(t, cfg.permisos);
     if (r.decision === 'deny') out = deny(r.reason);
     else if (r.decision === 'ask') out = criticalDecision(ev, cfg, A.forMcp(ev, t), r.reason);
+    else if (automatic && ev.nativeAsk && Captures.safe(t))
+      return {decision:'allow',reason:tag('captura o inspección de Playwright en la sesión actual')};
     if (out) logEv(ev, { evento: 'mcp', decision: out.decision, detalle: `${t.server}/${t.tool}` });
     return out;
   }
@@ -538,6 +549,19 @@ function onPost(ev) {
   const folders = ws ? ws.carpetas : [ev.root];
   const abs = t.paths.map(p => path.resolve(ev.root, p)).filter(a => folders.some(f => isInside(f, a)));
   const rels = abs.map(a => relPosix(ev.root, a));
+  if (t.paths.some(p=>policyTemp(p))) S.updateState(ev.root,ev.sessionId,s=>{
+    for (const p of t.paths) {
+      const a=path.resolve(ev.root,p);
+      if (!s.tempNuevos?.includes(a)) continue;
+      try {
+        const stat=fs.lstatSync(a);
+        (s.temporales ||= {})[a]={ino:stat.ino,created:stat.birthtimeMs,digest:Cleanup.digest(a)};
+        s.temporales=Object.fromEntries(Object.entries(s.temporales).slice(-128));
+      } catch {}
+      s.tempNuevos=s.tempNuevos.filter(f=>f!==a);
+    }
+  });
+  function policyTemp(p) {return !folders.some(f=>isInside(f,path.resolve(ev.root,p)));}
   if (!rels.length) return null;
   // Primera edición en un proyecto del espacio con memoria propia: se le entrega a la IA su memoria (una vez por sesión)
   let mems = [];
@@ -773,6 +797,19 @@ async function onStop(ev) {
       result.block = tag(`${notes.length ? `${notes.join(' ')} ` : ''}${sig ? `Según el estado verificable, el trabajo NO está terminado:\n${s.faltan.slice(0, 10).map(f => `- ${f}`).join('\n')}\nNo lo des por terminado: ${more ? Engine.instruction(p) : 'Verifica las tareas o explica el bloqueo concreto.'}` : 'Explícale al usuario la situación y pregúntale cómo seguir.'}`);
     }
   }
+  // Un segundo Stop no debe encadenar reintentos. Si el cliente escribe un éxito sin
+  // ejecutar herramientas, muestra el conteo persistido incluso tras una continuación.
+  if (!result.block && !ev.aborted && !cfg.apagado && st.sdd!=='off' &&
+      (CLAIMS_DONE.test(last) || /<invoke\s+name=|todas las pruebas (?:pasaron|en verde)/i.test(last))) {
+    const status=T.status(ev.root,{sesion:ev.sessionId});
+    const progress=Engine.progress(status);
+    if (progress && status.trabajo.congelado && !progress.completo && progress.estado!=='cerrado') {
+      const notice='Registro del harness · '+progress.hechas+'/'+progress.total+' tareas verificadas. '+
+        (progress.siguiente?'Siguiente tarea · '+progress.siguiente.id:progress.estado)+
+        (progress.ciPendiente?' · CI pendiente':'');
+      result.notice=[result.notice,notice].filter(Boolean).join('\n');
+    }
+  }
   // Consumo de tokens de la sesión (si la herramienta entrega el transcript): solo números, para `sdd-harness consumo`
   if (ev.transcriptPath) {
     const u = sessionUsage(ev.transcriptPath);
@@ -827,13 +864,13 @@ function onResponse(ev) {
 }
 
 /**
- * El cliente está por pedir aprobación (Codex PermissionRequest). Solo opina sobre ediciones: si la edición pasa los
+ * El cliente está por pedir aprobación (Codex PermissionRequest). Opina sobre capturas y ediciones: si la edición pasa los
  * mismos controles que en PreToolUse con diálogo nativo, se aprueba sin mostrar el diálogo; si el harness la
- * rechazaría, se rechaza. Comandos, MCP y lo demás siguen el flujo de aprobación normal del cliente.
+ * rechazaría, se rechaza. Comandos y demás herramientas siguen el flujo de aprobación normal del cliente.
  */
 async function onPermission(ev) {
   const t = ev.tool || {};
-  if (t.kind !== 'edit') return null;
+  if (t.kind !== 'edit' && !Captures.safe(t)) return null;
   const r = await onPre({ ...ev, event: 'pre', nativeAsk: true });
   if (!r || !r.decision) return null;
   if (r.decision === 'allow') return { permiso: 'allow', reason: r.reason };

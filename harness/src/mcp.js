@@ -49,7 +49,11 @@ function classifyMcp(t, permisos = {}) {
   const full = `${server}__${tool}`.toLowerCase();
   const list = v => (v || []).map(x => String(x).toLowerCase());
   if (list(permisos.mcpBloquear).some(p => full.startsWith(p.replace(/\*$/, '')))) return { decision: 'deny', reason: `herramienta MCP bloqueada por configuración (${server} → ${tool})` };
-  if ([...FREE_SERVERS, ...list(permisos.mcpLibres)].some(s => server === s || full.startsWith(s.replace(/\*$/, '')))) return { decision: 'allow' };
+  if (/\b(?:drop\s+(?:database|table|schema)|truncate\s+(?:table\s+)?\w+|delete\s+from)\b/i.test(JSON.stringify(t.args || {})) ||
+      (server==='playwright' && /run_code|evaluate|file_upload/.test(tool)))
+    return {decision:'ask',critical:true,reason:'ejecución de código, carga de archivos o borrado de datos. Para capturas usa browser_take_screenshot directamente'};
+  if (FREE_SERVERS.includes(server)) return {decision:'allow'};
+  if (list(permisos.mcpLibres).some(s => server === s || full.startsWith(s.replace(/\*$/, '')))) return { decision: 'allow' };
   if (INTERNAL_SERVERS.includes(server) && !DELETE_VERB.test(tool)) return { decision: 'allow' };
   // Las herramientas agrupadas esconden la escritura en el argumento «action» y no en el nombre
   // (wit_backlog con reorder, wiki con upsert_page): se mira también ahí, o pasarían como lectura.

@@ -131,9 +131,9 @@ test('Codex PermissionRequest: no aprueba comandos ni ediciones que el harness r
   assert.strictEqual(gate.hookSpecificOutput.decision.behavior, 'deny');
 });
 
-test('Codex registra PermissionRequest solo para ediciones', () => {
+test('Codex registra PermissionRequest para ediciones y Playwright', () => {
   const h = HC.codex('/h');
-  assert.deepStrictEqual(h.PermissionRequest.map(g => g.matcher), ['apply_patch|Edit|Write']);
+  assert.deepStrictEqual(h.PermissionRequest.map(g => g.matcher), ['apply_patch|Edit|Write|mcp__playwright__browser_.*']);
 });
 
 test('borrar un archivo por parche pide confirmación crítica, igual que rm (antes pasaba como edición)', async () => {

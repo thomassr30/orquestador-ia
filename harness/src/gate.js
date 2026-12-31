@@ -246,6 +246,11 @@ function onPrompt(state, prompt, cfg, opts = {}) {
 
   if (opts.aceptacion) return notes;
   const intent = require('./intent').intent(text,opts.scope || state.objetivo);
+  if (g.estado==='aprobado' && /\b(?:contin[uú]a|sigue|apruebo|implementa)\b/i.test(text) &&
+      /\b(?:excepto|salvo|pero (?:no|sin)|ya no|quita del plan|cancela|detente|omite)\b/i.test(text)) {
+    state.gate={estado:'requerido',desde:now};
+    return [...notes,'Hay una restricción nueva. Conserva las evidencias y ajusta solo el alcance afectado. Presenta las diferencias en el chat antes de ejecutar.'];
+  }
   if (intent === 'pausa' || intent === 'reanudar') {
     state.pausa = intent === 'pausa';
     if (state.pausa) return [...notes, 'Trabajo en pausa. Conserva el progreso y no inicies acciones nuevas.'];

@@ -30,7 +30,8 @@ Si un MCP no está disponible, dilo y usa el otro; no intentes "simular" la nave
 2. Lee la página con el **snapshot de accesibilidad** (más barato y preciso que capturas); usa **captura de pantalla** para ver diseño o como evidencia.
 3. Interactúa por referencias del snapshot (roles y nombres), no por coordenadas.
 4. Evidencia: muestra o describe las capturas en tu respuesta y detalla los pasos (acción → resultado). No guardes capturas ni bitácoras en el proyecto salvo que el usuario lo pida.
-5. Cierra pestañas que abriste al terminar.
+5. Para una serie de capturas usa una sola conexión Playwright MCP y la misma pestaña. Navega una vez por página, espera contenido, ajusta el tamaño y toma las capturas con browser_take_screenshot sin filename. No alternes motores ni uses browser_run_code_unsafe. Si se repite un fallo, registra la causa y continúa con el resto del trabajo sin relanzar en bucle.
+6. Cierra solo las pestañas propias al terminar el lote. Conserva el navegador durante la sesión salvo petición de cierre. Para iniciar sesión usa una sesión visible separada si el usuario lo solicita.
 
 ## Flujos repetitivos → script (cero tokens después)
 Si la tarea se repetirá, genera `scripts/flujos/<nombre>.spec.ts` con `@playwright/test` (selectores `getByRole`/`getByLabel`, credenciales por variables de entorno, `storageState` para sesión). Indica: `npx playwright test scripts/flujos/<nombre>.spec.ts`.

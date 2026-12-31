@@ -13,6 +13,7 @@ function parse(native, input, env) {
   return {
     host: 'claude', event, nativeAsk: true, canRewrite: true, subagentStop: true, toolInput: input.tool_input,
     root: resolveRoot(env.CLAUDE_PROJECT_DIR, input.cwd),
+    cwd: input.cwd,
     sessionId: input.session_id,
     source: input.source,
     prompt: input.prompt,

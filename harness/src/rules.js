@@ -82,7 +82,7 @@ const DB_DESTRUCTIVE = [
   /^(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?:-\S+\s+)*[\w:./-]*(?:drop|reset|wipe|fresh|purge|truncate|seed)[\w:./-]*(?:\s|$)/,
 ];
 
-// Borrar archivos o datos: siempre con confirmación, también con el plan aprobado.
+// Borrados críticos. El núcleo solo exime limpiezas literales verificadas.
 const DELETE_ASK = ['rm', 'rmdir', 'del', 'erase', 'rd', 'unlink', 'shred', 'remove-item', 'ri', 'trash', 'rimraf', 'npx rimraf',
   'docker rm', 'docker rmi', 'docker container rm', 'docker container prune', 'docker image rm', 'docker image prune'];
 // Lo mismo en el código que se pasa en línea a un intérprete (node -e, python3 - <<EOF): es el único que está a la vista.
