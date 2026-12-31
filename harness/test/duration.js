@@ -19,7 +19,17 @@ function processBatch(){
   console.log(tarea.id,sum);
   const left=${Math.ceil(seconds*1000/rounds)}-(Date.now()-started);
   if(left>0) setTimeout(processBatch,Math.min(left,15000));
-  else fs.writeFileSync(tarea.id+'.txt',String(sum),{flag:'wx'});
+  else {
+    // Un corte antes del cierre no debe dejar un saldo vacío en la siguiente invocación.
+    const file=tarea.id+'.txt';
+    if(fs.existsSync(file)){
+      if(fs.readFileSync(file,'utf8')!==String(sum)) throw Error('Saldo existente incompatible');
+      return;
+    }
+    const staging=file+'.'+process.pid+'.part';
+    fs.writeFileSync(staging,String(sum),{flag:'wx'});
+    fs.renameSync(staging,file);
+  }
 }
 processBatch();`});
 const sel={sesion:'duracion'};
@@ -29,7 +39,7 @@ const plan={objetivo:'Conciliación continua',tareas,requisitos:[{id:'R',texto:'
 assert.ok(T.setPlan(root,plan,{...sel,sinBase:'Prueba temporal'}).ok);
 T.freeze(root,sel);
 const cfg=loadConfig(root);
-Object.assign(cfg.trabajo,{maxPasos:tareas.length,segundos:seconds+1800,segundosPorPaso:Math.ceil(seconds/rounds)+120});
+Object.assign(cfg.trabajo,{maxPasos:tareas.length*cfg.trabajo.maxIntentosSinProgreso,segundos:seconds+1800,segundosPorPaso:Math.ceil(seconds/rounds)+120});
 cfg.deshacer.activo=false;
 const start=Date.now();
 console.log({root,seconds,inicio:new Date()});
