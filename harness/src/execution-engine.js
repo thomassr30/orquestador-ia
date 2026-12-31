@@ -45,9 +45,9 @@ function progress(st) {
 
 function instruction(p) {
   const n = p?.siguiente;
-  if (n?.soloVerificar) return 'Verifica la tarea '+n.id+' con sdd trabajo verificar '+n.id+' antes de repetir la implementación.';
+  if (n?.soloVerificar) return 'Vuelve a verificar tú mismo la tarea '+n.id+' antes de repetir la implementación. No delegues comandos al usuario.';
   return n ? 'Continúa con ' + n.id + ' · ' + n.titulo + '. ' + n.estrategia +
-    ' Registra el inicio y verifica la tarea con sdd trabajo verificar ' + n.id + '. Avanza en las tareas independientes.' : '';
+    ' Registra el inicio, verifica la tarea y avanza en las independientes. Ejecuta los controles tú mismo. Si no tienes herramientas, informa el avance registrado sin simular llamadas o resultados.' : '';
 }
 
 // El ejecutor lo elige el operador en su terminal. Nunca proviene del plan.
@@ -63,7 +63,7 @@ async function execute(root, sel, cfg, worker, notify = () => {}, options = {}) 
   };
   active();
   const max = Math.min(1000, Math.max(1, Number(cfg.trabajo.maxPasos) || 25));
-  const end = Date.now() + Math.min(86400, Math.max(1, Number(cfg.trabajo.segundos) || 1800)) * 1000;
+  const end = Math.min(options.deadline ?? Infinity, Date.now() + Math.min(86400, Math.max(1, Number(cfg.trabajo.segundos) || 1800)) * 1000);
   async function resume() {
     if (!session.readState(root,sel.sesion).pausa) return true;
     notify('En pausa. Puedes decir «reanuda el trabajo» en el chat.');
@@ -144,6 +144,7 @@ async function execute(root, sel, cfg, worker, notify = () => {}, options = {}) 
         for (const job of jobs) {
           if (job.status==='rejected' || !job.value) continue;
           const {task,agent,r,copy}=job.value;
+          agent.usd=require('./experience').cost(r.output);
           if (r.code!==0 || r.timedOut) {
             log(task,r.stalled?'inactividad':'fallido');
             Adaptive.record(agent,false,r.ms);

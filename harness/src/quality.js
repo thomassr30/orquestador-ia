@@ -11,8 +11,13 @@ function commands(root, configured, names) {
   let scripts;
   try { scripts = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts; }
   catch { return result; }
+  const mobile=fs.existsSync(path.join(root,'ios')) || fs.existsSync(path.join(root,'android')) ||
+    fs.existsSync(path.join(root,'app.json'));
   for (const name of controls) {
-    if (names.includes(name) && !result[name] && scripts?.['test:' + name]) result[name] = 'npm run test:' + name;
+    if (!names.includes(name) || result[name]) continue;
+    const choices=mobile?['test:mobile:'+name,'test:'+name+':mobile','test:'+name]:['test:'+name];
+    const script=choices.find(k=>typeof scripts?.[k]==='string' && scripts[k].trim());
+    if (script) result[name]='npm run '+script;
   }
   return result;
 }

@@ -19,11 +19,29 @@ function inspect(root, env = process.env) {
   return {raiz:cwd,vinculado:git(cwd,'--git-dir')!==common,entorno:!!env.ORCA_WORKTREE_PATH};
 }
 
-function context(root) {
+// Mostrar progreso únicamente para el mismo worktree. No vincular permisos de otra conversación.
+function restore(root,sessionId) {
+  const S=require('./state'),T=require('./trabajo'),E=require('./execution-engine');
+  const info=inspect(root);
+  const rows=[];
+  for (const s of S.listSessions(info.raiz)) {
+    if (s.danado || s.root!==info.raiz || (sessionId && s.sesion!==sessionId)) continue;
+    const st=T.status(info.raiz,{sesion:s.sesion});
+    if (!st?.trabajo || st.ajeno || st.trabajo.estado==='cerrado' || st.trabajo.congelado?.sesion!==s.sesion) continue;
+    const p=E.progress(st);
+    const pending=s.pausa || s.sdd==='off' || s.gate.estado!=='aprobado' || s.aprobaciones.pendientes.length;
+    rows.push({sesion:s.sesion,trabajo:p.id,estado:pending?'en espera':p.estado,
+      verificadas:p.hechas,total:p.total,siguiente:pending?null:p.siguiente?.id||null});
+  }
+  return rows;
+}
+function context(root,sessionId) {
   if (!process.env.ORCA_WORKTREE_PATH && !fs.lstatSync(path.join(root,'.git'),{throwIfNoEntry:false})?.isFile()) return '';
   try {
     const info=inspect(root);
-    return (info.entorno?'Orca · ':'')+'Trabaja solo en esta copia de Git. Mantén separados permisos, memoria y evidencias de otras ramas. Conserva los hooks del IDE.';
+    const row=info.entorno && sessionId && restore(root,sessionId)[0];
+    const saved=row?'Trabajo '+row.trabajo+' · '+row.verificadas+'/'+row.total+' verificadas · '+row.estado+(row.siguiente?' · siguiente '+row.siguiente:'')+'. ':'';
+    return saved+(info.entorno?'Orca · ':'')+'Trabaja solo en esta copia de Git. Mantén separados permisos, memoria y evidencias de otras ramas. Conserva los hooks del IDE.';
   } catch { return 'Comprueba la ubicación del worktree antes de modificar archivos. No cambies de repositorio.'; }
 }
-module.exports = {inspect,context};
+module.exports = {inspect,context,restore};

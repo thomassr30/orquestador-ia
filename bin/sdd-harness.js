@@ -46,7 +46,7 @@ const { HOME, SDD_HOME, fwd } = require(path.join(SRC, 'paths'));
 const argv = process.argv.slice(2);
 // Opciones con valor: --motivo "x", --json '{…}', --archivo ruta, --responsable nombre (también --opcion=valor)
 // --json lleva valor solo en «trabajo plan --json '{…}'»; en doctor es una bandera (salida para máquinas)
-const VALUED = ['--coste-rapido','--coste-profundo','--reintentos-red','--run-id','--contrato-ci','--rondas','--rapido','--profundo','--paralelos','--inactividad','--intentos', '--alterno', '--rol', '--proveedor', '--revertir', '--validar-reversion', '--ci', '--reparar', '--tarea-ci', '--pasos', '--segundos', '--por-paso', '--autonomia','--pr-id', '--vista', '--agente', '--base', '--desplegar', '--comprobar','--motivo', '--archivo', '--responsable', '--explicar', '--sesion', '--para', '--donde', '--tarea', '--respuesta', '--desde', '--ruta', '--sin-base', '--usuario', '--solo', '--trabajo', ...(argv[0] === 'trabajo' ? ['--json'] : [])];
+const VALUED = ['--publicar-reparacion','--coste-rapido','--coste-profundo','--reintentos-red','--run-id','--contrato-ci','--rondas','--rapido','--profundo','--paralelos','--inactividad','--intentos', '--alterno', '--rol', '--proveedor', '--revertir', '--validar-reversion', '--ci', '--reparar', '--tarea-ci', '--pasos', '--segundos', '--por-paso', '--autonomia','--pr-id', '--vista', '--agente', '--base', '--desplegar', '--comprobar','--motivo', '--archivo', '--responsable', '--explicar', '--sesion', '--para', '--donde', '--tarea', '--respuesta', '--desde', '--ruta', '--sin-base', '--usuario', '--solo', '--trabajo', ...(argv[0] === 'trabajo' ? ['--json'] : [])];
 const opt = name => { const i = argv.indexOf(name); if (i >= 0) return argv[i + 1]; const eq = argv.find(a => a.startsWith(`${name}=`)); return eq ? eq.slice(name.length + 1) : undefined; };
 const motivo = opt('--motivo') || '';
 const positional = argv.filter((a, i) => !a.startsWith('--') && !VALUED.includes(argv[i - 1]));
@@ -1092,10 +1092,12 @@ function ayuda() {
   sdd siguiente                       Próxima tarea disponible
   sdd pausar | reanudar               Controlar la sesión
   sdd orca                         Comprobar el worktree activo de Orca
+  sdd ejecutar --persistir --agente RUTA    Supervisar este plan al volver a iniciar sesión en macOS
   sdd ejecutar --agente "comando"     Procesar la cola aprobada con un ejecutor local
   sdd ejecutar --agente CMD [--rol nombre=CMD] [--alterno CMD]
     [--paralelos 1..8] [--inactividad SEG] [--rapido CMD] [--profundo CMD] [--aprender] [--aislar] [--reintentos-red 0..10]
   sdd entregar --ci CMD [--reparar CMD --tarea-ci ID --contrato-ci TEXTO --rondas 1..3] --confirmar
+  sdd entregar --pr-id N --ci CMD --reparar CMD --tarea-ci ID --publicar-reparacion RAMA --confirmar
   sdd entregar --run-id N --confirmar    Validar revisión en GitHub Actions
   sdd entregar --proveedor github|gitlab|azure [--pr --base main | --pr-id N] --confirmar
   sdd entregar --desplegar CMD --comprobar CMD [--revertir CMD --validar-reversion CMD] --confirmar
@@ -1124,7 +1126,7 @@ async function control() {
   const cfg = loadConfig(root);
   const routing = {fastCost:numberOption('--coste-rapido',100,0),deepCost:numberOption('--coste-profundo',100,0),fast:opt('--rapido'),deep:opt('--profundo'),learn:flags.has('--aprender'),
     idle:numberOption('--inactividad',86400,cfg.trabajo.inactividad),alterno:opt('--alterno')};
-  if (cmd === 'entregar') return require(path.join(SRC, 'delivery')).deliver(root, sel, cfg, { proveedor:opt('--proveedor'), revertir:opt('--revertir'), validarReversion:opt('--validar-reversion'),
+  if (cmd === 'entregar') return require(path.join(SRC, 'delivery')).deliver(root, sel, cfg, { publicar:opt('--publicar-reparacion'), proveedor:opt('--proveedor'), revertir:opt('--revertir'), validarReversion:opt('--validar-reversion'),
     routing, runId:opt('--run-id'), contract:opt('--contrato-ci'), rounds:numberOption('--rondas',3,3), ci:opt('--ci'), reparar:opt('--reparar'), tareaCI:opt('--tarea-ci'),
     pr: flags.has('--pr'), prId: opt('--pr-id'), base: opt('--base'), confirmar: flags.has('--confirmar'), desplegar: opt('--desplegar'), comprobar: opt('--comprobar') });
   if (cmd === 'siguiente') {
@@ -1144,6 +1146,13 @@ async function control() {
     const [name,...args] = (key === '--rol' ? argv[i+1] : key.slice(6)).split('=');
     if (!/^[a-z0-9_-]+$/i.test(name) || !args.join('=').trim()) throw Error('Usa --rol nombre=comando');
     roles.set(name,args.join('='));
+  }
+  if (flags.has('--persistir')) {
+    if (argv.some(x=>x.startsWith('--') && !['--persistir','--agente','--sesion'].includes(x.split('=')[0])))
+      throw Error('La supervisión usa un ejecutable privado y los límites del proyecto.');
+    const id=require(path.join(SRC,'supervisor')).install(root,sel,opt('--agente'));
+    console.log('Supervisión autorizada para este trabajo · '+id.slice(0,8));
+    return;
   }
   const result = await Engine.execute(root, sel, cfg, opt('--agente'), console.log, { roles,...routing,isolate:flags.has('--aislar'),retries:numberOption('--reintentos-red',10,2),parallel:numberOption('--paralelos',8,cfg.trabajo.paralelos) });
   console.log(JSON.stringify(result, null, 2));
@@ -1198,6 +1207,7 @@ function monitor() {
 function orca() {
   const info=require('../harness/src/orca').inspect(root);
   if (flags.has('--setup') && !info.entorno) throw Error('Falta ORCA_WORKTREE_PATH en el setup.');
+  info.sesiones=require('../harness/src/orca').restore(root,opt('--sesion'));
   console.log(JSON.stringify(info));
 }
 const cmds = { orca, monitor, configurar, proyectos, metricas, ayuda, help: ayuda, panel, siguiente: control, ejecutar: control, pausar: control, reanudar: control, entregar: control, estado, doctor, sensores, registro, eventos, aprobar, consumo, reglas, puntos, deshacer, workspace, worktree, perfil, apagar, encender, excepcion, 'excepción': excepcion, 'linea-base': lineaBase, trabajo, credencial, credenciales: credencial, hooks: () => { const rows = clientes(); imprimirClientes(rows); if (rows.some(r => r.falla)) process.exitCode = 1; } };
