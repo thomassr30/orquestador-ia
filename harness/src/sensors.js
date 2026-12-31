@@ -175,6 +175,29 @@ function angularTest(modRoot, files) {
   return { cmd: `npx --no-install ng test${name}${flags}`, builder: kind };
 }
 
+// En proyectos sin script test solo usar suites identificables de Node.
+// No instalar herramientas, ni tratar una selección parcial como suite completa.
+function nativeSuite(root,dir) {
+  const r=spawnSync('git',['ls-files','-z','--cached','--others','--exclude-standard','--',
+    '*.test.js','*.test.cjs','*.test.mjs','*.test.ts','*.spec.js','*.spec.ts','*.spec.cjs','*.spec.mjs'],
+    {cwd:dir,encoding:'utf8',timeout:3000});
+  if (r.status!==0) return null;
+  const files=r.stdout.split('\0').filter(Boolean);
+  if (!files.length || files.length>1000) return null;
+  for (const f of files) {
+    if (!/^[a-zA-Z0-9_./ ()@-]+$/.test(f) || f.startsWith('-')) return null;
+    try {
+      const target=path.join(dir,f);
+      if (!isInside(dir,fs.realpathSync(target)) || fs.statSync(target).size>1000000 ||
+          !/['"]node:test['"]/.test(fs.readFileSync(target,'utf8'))) return null;
+    } catch {return null;}
+  }
+  const ts=files.some(f=>f.endsWith('.ts'));
+  if (ts && !localBin(root,dir,'tsx') && !hasCommand('tsx')) return null;
+  const cmd=ts?(localBin(root,dir,'tsx')?'node --import tsx':'tsx'):'node';
+  return {...batched(files,list=>cmd+' --test '+list),scoped:false,runner:'node:test'};
+}
+
 /** Comandos detectados para un módulo y sus archivos cambiados. */function detect(root, modRoot, files) {
   const out = {};
   const relFiles = files.map(f => relPosix(modRoot, path.resolve(root, f)));
@@ -187,6 +210,7 @@ function angularTest(modRoot, files) {
       '.eslintrc', '.eslintrc.js', '.eslintrc.cjs', '.eslintrc.json', '.eslintrc.yml', '.eslintrc.yaml']) || (pkg.eslintConfig ? 'pkg' : null);
     if (js.length && eslintCfg && localBin(root, modRoot, 'eslint')) out.lint = { ...batched(js, l => `npx --no-install eslint --no-error-on-unmatched-pattern ${l}`), scoped: true };
     else if (scripts.lint && js.length) out.lint = { cmd: runScript(pm, 'lint'), scoped: false };
+    else if (scripts['test:lint'] && js.length) out.lint = {cmd:runScript(pm,'test:lint'),scoped:false};
     const ts = relFiles.filter(f => TS_EXT.test(f));
     const tcScript = ['typecheck', 'type-check', 'check-types', 'tsc'].find(s => scripts[s]);
     const angular = exists(path.join(modRoot, 'angular.json'));
@@ -201,7 +225,8 @@ function angularTest(modRoot, files) {
         if (app) out.tipos = { cmd: `npx --no-install tsc --noEmit -p ${app}`, scoped: false };
       }
     }
-    const t = testRunner(root, modRoot, { test: String(scripts.test || ''), pm, js, angular });
+    const t = testRunner(root, modRoot, { test: String(scripts.test || ''), pm, js, angular }) ||
+      (!scripts.test && js.length && nativeSuite(root,modRoot));
     if (t) out.tests = t;
     return out;
   }
@@ -219,10 +244,10 @@ function angularTest(modRoot, files) {
 }
 
 /** Plan de sensores para los archivos cambiados: [{nombre, cmd, cwd, modulo}] */
-function plan(root, changed, cfg) {
+function plan(root, changed, cfg, {preview=false}={}) {
   const sc = cfg.sensores;
   const names = sc.alTerminar.filter(n => typeof n === 'string');
-  const files = changed.filter(f => CODE_EXT.test(f) && exists(path.resolve(root, f)));
+  const files = changed.filter(f => CODE_EXT.test(f) && (preview || exists(path.resolve(root, f))));
   if (!files.length || !names.length) return [];
   const steps = [];
   for (const n of names) {
@@ -342,7 +367,9 @@ async function runSensors(root, changed, cfg) {
     const r = await runLotes(s, cfg.sensores.timeoutSeg * 1000, deadline);
     if (r.code !== 0 && MISSING_TOOL.test(r.output.slice(0, 2000))) push(s, 'no_verificado', { motivo: 'herramienta no instalada o sin configurar', ms: r.ms });
     else if (r.timedOut) push(s, 'no_verificado', { motivo: `excedió ${Math.round(r.ms / 1000)} s`, ms: r.ms });
-    else if (r.code !== 0 && !s.scoped && !mentionsAny(r.output, s.files)) {
+    // Un control de aceptación explícito necesita una ejecución correcta,
+    // incluso cuando el diagnóstico no menciona al archivo o ya existía.
+    else if (r.code !== 0 && !cfg.sensores.exigirExito?.includes(s.nombre) && !s.scoped && !mentionsAny(r.output, s.files)) {
       // Chequeo de todo el proyecto con errores solo en archivos no tocados: se compara con la línea base del commit.
       base = base || validBaseline(root);
       const key = `${s.modulo}:${s.nombre}`;

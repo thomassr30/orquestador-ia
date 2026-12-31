@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const { CODE_EXT } = require('./sensors');
 const { combinar, verificado, idControl } = require('./resultado');
-const { relPosix, shortHash } = require('./util');
+const { isInside, relPosix, shortHash } = require('./util');
 
 const MAX_FILES = 2000;
 const isHarnessFile = f => /(^|\/)\.sdd\//.test(f);
@@ -37,7 +37,7 @@ function gitChanges(repo, root = repo) {
     if (!e || e.length < 4) continue;
     if (/^[RC]/.test(e)) i++; // renombrado o copiado: el siguiente elemento es el origen
     const rel = relPosix(root, path.join(repo, e.slice(3)));
-    if (!CODE_EXT.test(rel) || isHarnessFile(rel) || rel.startsWith('..')) continue;
+    if (!CODE_EXT.test(rel) || isHarnessFile(rel) || !isInside(repo,path.resolve(root,rel))) continue;
     out[rel] = fileHash(path.resolve(root, rel));
     if (Object.keys(out).length > MAX_FILES) return null;
   }
